@@ -53,7 +53,14 @@ auth.post("/register", async c => {
       auditQuery(id, "USER_REGISTERED"),
       session.query,
     ]);
-  } catch { throw new HttpError(409, "EMAIL_IN_USE", "An account with this email already exists. Sign in, or use Forgot password if you have not set a password yet."); }
+  } catch (error) {
+    // Only a unique-constraint violation means "email already registered". Anything else is a
+    // real fault and must not be disguised as one.
+    const e = error as { code?: string; message?: string };
+    if (e.code === "23505") throw new HttpError(409, "EMAIL_IN_USE", "An account with this email already exists. Sign in, or use Forgot password if you have not set a password yet.");
+    console.warn(`Registration insert failed. code=${e.code ?? "n/a"} msg=${String(e.message).replace(/postgres(ql)?:\/\/\S+/gi, "<url>").slice(0, 200)}`);
+    throw error;
+  }
   session.apply();
   return c.json({ success: true }, 201);
 });
