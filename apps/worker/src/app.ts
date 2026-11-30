@@ -62,7 +62,11 @@ export function createApp() {
   app.get("/health/live", c => c.json({ status: "ok" }));
   app.get("/health/ready", async c => {
     try { await c.var.deps.db.query("SELECT 1"); return c.json({ status: "ok" }); }
-    catch { return c.json({ status: "unavailable" }, 503); }
+    catch (error) {
+      // Type and driver code only: messages can echo connection details.
+      console.warn(`Readiness check failed. type=${(error as Error)?.constructor?.name} code=${(error as { code?: string })?.code ?? "n/a"}`);
+      return c.json({ status: "unavailable" }, 503);
+    }
   });
   app.get("/api/v1/health", c => c.json({ status: "ok" }));
 

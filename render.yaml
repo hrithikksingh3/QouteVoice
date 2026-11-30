@@ -15,7 +15,7 @@ services:
     routes:
       - type: rewrite
         source: /api/*
-        destination: https://quotevoice-api.YOUR-SUBDOMAIN.workers.dev/api/*
+        destination: https://quotevoice-api.hrithikwebsoultions.workers.dev/api/*
       # Render's docs do not state whether a rewrite forwards cookies. If sign-in does not stick,
       # use the fallback in Brain/deploy.md (custom domain, or direct cross-origin mode).
     headers:

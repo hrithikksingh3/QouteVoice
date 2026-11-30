@@ -19,7 +19,7 @@ WEB_ORIGIN = "https://quotevoice.onrender.com"
 # Logo storage. Create once:  npx wrangler kv namespace create FILES   then paste the id below.
 [[kv_namespaces]]
 binding = "FILES"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "43e605af32e4475aba32a073c70a4d78"
 
 # Daily housekeeping only. Do NOT ping the database every few minutes: that would keep
 # Neon's free compute awake 24/7 and exhaust its monthly compute-hour allowance.
