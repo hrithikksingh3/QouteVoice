@@ -38,7 +38,9 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     if (response.status === 401 && !path.startsWith("/auth/") && typeof window !== "undefined")
       window.dispatchEvent(new Event("quotevoice:session-ended"));
     // Never display a provider response, exception text, URL, or stack trace.
-    throw new ApiError(response.status, path);
+    // Only the machine-readable code is used; the server message is never displayed verbatim.
+    const code = await response.json().then((b: { error?: { code?: string } }) => b?.error?.code).catch(() => undefined);
+    throw new ApiError(response.status, path, code);
   }
   return response;
 }

@@ -43,7 +43,7 @@ auth.post("/register", async c => {
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 10);
   const db = c.var.deps.db;
   if ((await db.query(`SELECT 1 FROM "Users" WHERE "Email"=$1`, [email])).length)
-    throw new HttpError(400, "VALIDATION_ERROR", "Registration could not be completed.");
+    throw new HttpError(409, "EMAIL_IN_USE", "An account with this email already exists. Sign in, or use Forgot password if you have not set a password yet.");
   const id = crypto.randomUUID();
   const session = await newSession(c, { id, email });
   try {
@@ -53,7 +53,7 @@ auth.post("/register", async c => {
       auditQuery(id, "USER_REGISTERED"),
       session.query,
     ]);
-  } catch { throw new HttpError(400, "VALIDATION_ERROR", "Registration could not be completed."); }
+  } catch { throw new HttpError(409, "EMAIL_IN_USE", "An account with this email already exists. Sign in, or use Forgot password if you have not set a password yet."); }
   session.apply();
   return c.json({ success: true }, 201);
 });

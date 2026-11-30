@@ -54,7 +54,9 @@ describe("authentication", () => {
   it("rejects duplicates, weak passwords, and bad logins with generic errors", async () => {
     const { email } = await t.register();
     const s = new t.Session();
-    expect((await s.json("POST", "/api/v1/auth/register", { email, password: "correct horse battery", displayName: "Dup" })).status).toBe(400);
+    const dup = await s.json("POST", "/api/v1/auth/register", { email, password: "correct horse battery", displayName: "Dup" });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.code).toBe("EMAIL_IN_USE");
     // The API only accepts the browser-derived key: a raw password is rejected outright.
     expect((await s.json("POST", "/api/v1/auth/register", { email: "new@example.com", password: "correct horse battery", displayName: "X" }, { rawPassword: true })).status).toBe(400);
     expect((await s.json("POST", "/api/v1/auth/login", { email, password: "correct horse battery" }, { rawPassword: true })).status).toBe(400);
