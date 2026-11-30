@@ -1,4 +1,9 @@
 # Email system
 
-`IEmailService` is implemented by `ResendEmailService`. It calls Resend's `POST /emails` API using `Resend__ApiKey`, a verified `Resend__From` sender, and an optional `Resend__ReplyTo`. The service sends a plain-text and HTML-safe message plus Base64 PDF/XLSX attachments. It applies the application delivery key as Resend's `Idempotency-Key`, preventing duplicate sends across retries. PDF is always attached; XLSX is opt-in. Provider message IDs and safe failure reasons are recorded; API keys and provider response bodies are never logged.
+`EmailService` (`src/email.ts`) has one implementation, `ResendEmailService`, calling Resend `POST /emails` with `RESEND_API_KEY`, a verified `RESEND_FROM` sender and optional `RESEND_REPLY_TO`. Messages carry a plain-text body, an HTML-escaped copy, and base64 PDF (always) and XLSX (optional) attachments (30 MB cap).
 
+- **Idempotency**: the client sends an `idempotencyKey`; the API hashes `userId:quotationId:key`, inserts an `EmailDeliveries` row (unique key) *before* calling the provider, and passes the hash as Resend's `Idempotency-Key`. A retry returns the stored outcome (`replayed: true`) without a second email.
+- **Outcome**: `sent` (provider message id stored, quotation → Sent) or `failed` (generic reason stored, quotation unchanged). Provider bodies are never logged or returned.
+- **Account emails** (reset, verification): same provider; links are signed, 30 minutes, in the URL fragment.
+- **Not implemented**: automatic retries (the user retries with a new attempt), open tracking, bounce webhooks.
+- **Free tier**: Resend allows 100 emails/day; the sender domain must be verified.

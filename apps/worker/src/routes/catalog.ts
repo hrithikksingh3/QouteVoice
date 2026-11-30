@@ -4,6 +4,7 @@ import { auditQuery, camelDeep, compact, insertMany, type Query } from "../db";
 import { HttpError, conflict, notFound, validation } from "../errors";
 import { clientSchema, deliverableSchema, packageSchema, platformSchema, profileSchema, socialProfileSchema } from "../schemas";
 import { MAX_IMAGE_BYTES } from "../storage";
+import { STARTER_SERVICES } from "../starter";
 
 export const catalog = new Hono<AppEnv>();
 
@@ -138,6 +139,23 @@ catalog.post("/deliverables", async c => {
     auditQuery(c.var.userId, "DELIVERABLE_CREATED", "Deliverable", id),
   ]);
   return c.json(camelDeep(rows[0].doc), 201);
+});
+
+// Adds the suggested services that are missing. Idempotent; created inactive at rate 0 until the user prices them.
+catalog.post("/deliverables/starter", async c => {
+  const db = c.var.deps.db;
+  const [profile] = await db.query<{ Currency: string }>(`SELECT "Currency" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
+  const existing = new Set((await db.query<{ Platform: string; Name: string }>(
+    `SELECT "Platform","Name" FROM "Deliverables" WHERE "UserId"=$1 AND "DeletedAt" IS NULL`, [c.var.userId])).map(r => `${r.Platform}|${r.Name}`));
+  const rows: unknown[][] = [];
+  Object.entries(STARTER_SERVICES).forEach(([platform, names], p) => names.forEach((name, i) => {
+    if (!existing.has(`${platform}|${name}`))
+      rows.push([crypto.randomUUID(), c.var.userId, platform, name, "0.00", profile?.Currency ?? "INR", false, p * 100 + i,
+        "Suggested service: set your rate, then mark it active."]);
+  }));
+  const insert = insertMany("Deliverables", ["Id", "UserId", "Platform", "Name", "DefaultRate", "Currency", "Active", "DisplayOrder", "Notes"], rows);
+  if (insert) await db.batch([insert, auditQuery(c.var.userId, "DELIVERABLES_STARTER_ADDED", "Deliverable")]);
+  return c.json(doc(await db.query(DELIVERABLE(`ORDER BY "Platform","DisplayOrder"`), [c.var.userId])), insert ? 201 : 200);
 });
 
 catalog.put("/deliverables/:id", async c => {

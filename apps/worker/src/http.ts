@@ -30,6 +30,20 @@ export function uuidParam(c: Ctx, name = "id"): string {
   return value.toLowerCase();
 }
 
+/** Best-effort per-user limiter. Counters live in the isolate's memory (zero CPU/DB cost on the free plan). */
+const userWindows = new Map<string, { window: number; count: number }>();
+export const USER_LIMIT_PER_MINUTE = 240;
+function limitUser(userId: string) {
+  const window = Math.floor(Date.now() / 60_000);
+  const entry = userWindows.get(userId);
+  if (!entry || entry.window !== window) {
+    if (userWindows.size > 5000) userWindows.clear();
+    userWindows.set(userId, { window, count: 1 });
+  } else if (++entry.count > USER_LIMIT_PER_MINUTE) {
+    throw new HttpError(429, "RATE_LIMITED", "Too many requests. Please wait a minute and try again.");
+  }
+}
+
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const unauthorized = new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
   const token = getCookie(c, "qv_access");
@@ -42,6 +56,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     `SELECT 1 FROM "RefreshSessions" WHERE "Id"=$1::uuid AND "UserId"=$2::uuid AND "RevokedAt" IS NULL AND "ExpiresAt">now()`,
     [claims.sid, claims.sub]);
   if (!rows.length) throw unauthorized;
+  limitUser(claims.sub);
   c.set("userId", claims.sub);
   await next();
 };

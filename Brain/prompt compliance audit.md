@@ -1,34 +1,34 @@
-# Prompt compliance audit — 2026-10-09
+# Compliance with `prompt.md` (updated 2026-11-30)
 
-This audit compares `prompt.md` to the codebase before the remediation work below. It is intentionally candid; documentation claims are not treated as implementation evidence.
+Legend: ✅ done and tested · 🟡 done differently / partly · ❌ not done
 
-## Working, but incomplete
+## Verified by running it
+- 59 Worker tests (real PostgreSQL via PGlite), 11 web tests, typecheck, lint, production build, Worker bundle dry-run.
+- The real UI driven in a browser against the real API: register, sign-in error, cookie persistence across reload, settings, dashboard, quotation builder (autosave + server pricing), view page, PDF and Excel downloads, clients, packages, quotations list, platforms/profiles, logo upload, email send with idempotent retry.
+- Generated PDFs rendered with an independent engine and inspected (1-page and 6-page documents, logo, brand colour).
+- Live: Worker health, protected routes, rewrite from Render, security headers.
 
-| Requirement | Evidence | Audit result |
+## Requirements
+| Area | Status | Notes |
 |---|---|---|
-| Cookie-bound JWT access plus rotated hashed refresh sessions | `Application/AuthService.cs`, `AuthController.cs` | Implemented: access and refresh tokens remain HttpOnly, sessions are checked on every request, logout/reuse invalidation are covered by API tests. |
-| Tenant isolation | `ClientsController`, `DeliverablesController`, `QuotationsController` | Partial: implemented routes scope to user ID, but coverage is limited to existing controllers. |
-| Decimal pricing | `Application/PricingService.cs` | Implemented for items/packages/discount/tax/adjustment. |
-| PDF/XLSX | `Application/DocumentServices.cs` | Implemented: branded PDF, server-verified totals, formula-backed XLSX sheets, safe spreadsheet text handling, and a rendered-PDF visual QA pass. |
-| Resend email | `Application/DocumentServices.cs` | Implemented as a provider adapter with local and provider idempotency. |
-
-## Missing or placeholder at audit time
-
-| Prompt area | Code-level finding | Remediation priority |
-|---|---|---|
-| Dashboard | Guided setup, live metrics, recent work and clear next actions. | Complete slice |
-| Quotation builder | Persisted client/catalog/package selectors, inline setup, pricing preview, save/edit/duplicate/status/send/download flows. | Complete slice |
-| Clients, packages and services | List/search/create/edit/archive controls, tenant scoping and focused HTTP/component tests. | Complete slice |
-| Settings/profile | Structured sections for business defaults, services, social platforms/profiles, account security and logo uploads. | Complete slice |
-| Password reset/verification | Single-use, hashed email tokens, session invalidation and Resend-backed delivery. | Complete slice |
-| Upload storage | `IFileStorage` boundary, Neon Object Storage S3 uploads with server-only credentials, content-signature/type/size validation, owner-scoped URLs and audit records. | Complete slice; create the public-read `quotevoice-assets` Neon bucket and set the returned AWS values before enabling uploads in production. |
-| Tests | 12 API integration/unit tests plus 10 web interaction/proxy tests, a CI workflow, and an isolated production web build. | Complete slice; no full browser E2E runner is installed. |
-| Frontend stack | Accessible custom React components and CSS are used. The requested Tailwind/shadcn/RHF/Zod/TanStack Query libraries are not used. | Deliberate implementation variance; user-facing requirements are covered, but this is not a literal library-stack match. |
-
-## Delivery standard
-
-Features are marked complete only after their API, persisted data model/migration, usable UI, user scoping, validation, and focused tests exist. This audit will be updated as each vertical slice is delivered.
-
-## Verification after remediation
-
-Verified on 2026-10-09: .NET build succeeds; API regression report is 12/12 passing; browser-facing tests are 10/10 passing; the isolated Next production build completes; and a generated quotation PDF was rendered and inspected. Run `npm run dev` to launch the synchronized local API and web app. Production deployment still requires Neon Postgres/Object Storage, Resend and HTTPS environment values.
+| Accounts, login, logout, refresh rotation, reset, email-verification flow | ✅ | Registration does not *require* verification |
+| Profile, social profiles, custom platforms, services, packages, clients | ✅ | Starter services per platform added |
+| Quotation builder, autosave, duplicate, history, status transitions | ✅ | `Viewed` is reachable only once public links exist (future) |
+| Pricing engine (server-authoritative, decimal-safe, documented) | ✅ | BigInt minor units |
+| PDF (A4, branding, tables, pagination, totals, terms, page numbers) | 🟡 | Latin-1 only (no Devanagari/emoji); no platform icons; alpha-PNG/WebP logos not embedded |
+| Excel (4 sheets, formulas, formats, freeze panes, print setup, formula-injection guard) | 🟡 | No logo image in the workbook |
+| Email with attachments, idempotency, delivery records | ✅ | No automatic retry or bounce webhooks |
+| Logo upload security | ✅ | Type, signature, size, generated names, SVG rejected |
+| Audit log | ✅ | Registration, login, profile, client, service, package, quotation lifecycle, email |
+| Rate limiting, CORS, CSRF, headers, safe errors, request ids | ✅ | Authenticated limiter is per-isolate best effort |
+| Health endpoints | ✅ | `/health/live`, `/health/ready` |
+| Soft deletion | ✅ | |
+| Optimistic concurrency | ❌ | Draft saves are last-write-wins by design |
+| Frontend stack (Tailwind, shadcn/ui, React Hook Form, Zod, TanStack Query) | ❌ | Custom React + CSS; server validates with Zod |
+| Backend stack (ASP.NET Core, EF Core) | 🟡 | Replaced by Workers + Hono + Neon to run free 24×7; old code in `legacy/` |
+| Monorepo packages `shared`, `validation`, `document-generation` | 🟡 | Logic lives in `apps/worker/src`; `packages/shared` is unused |
+| Docker | ❌ | Not applicable to Workers/static hosting (old files in `legacy/`) |
+| CI (install, lint, typecheck, test, build, audit) | ✅ | |
+| Brain documentation | 🟡 | Core documents are accurate; some (admin guide, contributing, privacy, data retention) are brief |
+| Browser E2E suite (Playwright) | ❌ | The prompt's sequence is covered by an API-level E2E test and by manual browser runs |
+| Live verification of Neon/Resend/Render end to end | 🟡 | Worker + database health verified live; migration `0002` and Resend secrets must be applied by the owner |

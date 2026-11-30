@@ -150,8 +150,8 @@ export async function buildPdf(model: DocumentModel): Promise<Uint8Array> {
     const textW = colW - 30 - 55 - (logo ? 70 : 0);
     const laid = rows.map(([label, value, strong]) => ({ label, strong, lines: wrap(value, strong ? bold : regular, strong ? 10 : 8.5, textW) }));
     const height = Math.max(rows.length > 1 ? 112 : 82, 44 + laid.reduce((n, r) => n + r.lines.length * 12 + 5, 0));
-    return { height, draw: (yTop: number) => {
-      page.drawRectangle({ x, y: yTop - height, width: colW, height, color: PAPER });
+    return { height, draw: (yTop: number, boxHeight = height) => {
+      page.drawRectangle({ x, y: yTop - boxHeight, width: colW, height: boxHeight, color: PAPER });
       let yy = yTop - 22;
       page.drawText(heading, { x: x + 15, y: yy, size: 7, font: bold, color: MUTED });
       yy -= 18;
@@ -168,7 +168,7 @@ export async function buildPdf(model: DocumentModel): Promise<Uint8Array> {
   const right = party(MX + colW + 18, "QUOTATION TO", c.company || c.name || "Client", c.name, c.email, c.address, c.taxInformation, clientLogo);
   const cardH = Math.max(left.height, right.height);
   ensure(cardH);
-  left.draw(y); right.draw(y);
+  left.draw(y, cardH); right.draw(y, cardH);
   y -= cardH + 22;
 
   // ---- Scope of work ----

@@ -479,3 +479,69 @@ describe("email delivery", () => {
     expect((await s.json("GET", `/api/v1/quotations/${q.id}`)).body.quotation.status).toBe("Draft");
   });
 });
+
+describe("starter services and per-user rate limit", () => {
+  it("adds suggested services once, inactive and unpriced, for the user's currency", async () => {
+    const { s } = await t.register();
+    await s.json("PUT", "/api/v1/profile", { name: "A", currency: "USD", timezone: "UTC", quotationPrefix: "Q", brandColor: "#112233" });
+    const first = await s.json("POST", "/api/v1/deliverables/starter");
+    expect(first.status).toBe(201);
+    const names = first.body.map((d: any) => `${d.platform}:${d.name}`);
+    expect(names).toEqual(expect.arrayContaining(["Instagram:Reel", "Instagram:Collab Reel", "YouTube:Long-form Video", "LinkedIn:Article"]));
+    expect(first.body.every((d: any) => d.active === false && d.defaultRate === 0 && d.currency === "USD")).toBe(true);
+    const again = await s.json("POST", "/api/v1/deliverables/starter");
+    expect(again.status).toBe(200);
+    expect(again.body).toHaveLength(first.body.length); // idempotent: no duplicates
+    const other = await t.register();
+    expect((await other.s.json("GET", "/api/v1/deliverables")).body).toEqual([]); // not shared across tenants
+  });
+
+  it("throttles an abusive signed-in client with 429", async () => {
+    const { s } = await t.register();
+    const codes: number[] = [];
+    for (let i = 0; i < 245; i++) codes.push((await s.json("GET", "/api/v1/auth/me")).status);
+    expect(codes.slice(0, 200).every(c => c === 200)).toBe(true);
+    expect(codes).toContain(429);
+  });
+});
+
+describe("end-to-end workflow from the product brief", () => {
+  it("register -> login -> profile -> service -> package -> client -> quotation -> total -> PDF -> Excel -> email", async () => {
+    const s = new t.Session();
+    const email = "e2e@example.com";
+    expect((await s.json("POST", "/api/v1/auth/register", { email, password: "correct horse battery", displayName: "E2E" })).status).toBe(201);
+    await s.json("POST", "/api/v1/auth/logout");
+    expect((await s.json("GET", "/api/v1/auth/me")).status).toBe(401);
+    expect((await s.json("POST", "/api/v1/auth/login", { email, password: "correct horse battery" })).status).toBe(200);
+
+    expect((await s.json("PUT", "/api/v1/profile", { name: "E2E", businessName: "E2E Studio", currency: "INR", timezone: "Asia/Kolkata", quotationPrefix: "E2E", brandColor: "#0F766E", defaultTerms: "T", defaultPaymentTerms: "P" })).status).toBe(200);
+    const reel = (await s.json("POST", "/api/v1/deliverables", { platform: "Instagram", name: "Reel", defaultRate: 15000, currency: "INR" })).body;
+    const story = (await s.json("POST", "/api/v1/deliverables", { platform: "Instagram", name: "Story", defaultRate: 4000, currency: "INR" })).body;
+    const pack = (await s.json("POST", "/api/v1/packages", { name: "Starter", discountAmount: 3000, items: [{ deliverableId: reel.id, quantity: 2 }, { deliverableId: story.id, quantity: 3 }] })).body;
+    expect(pack.finalPrice).toBe(39000);
+    const client = (await s.json("POST", "/api/v1/clients", { name: "Priya", company: "Acme", email: "priya@acme.test" })).body;
+
+    const created = (await s.json("POST", "/api/v1/quotations", quotationBody(client.id, {
+      items: [{ platform: "Instagram", name: "Reel", quantity: 2, unitRate: 15000 }, { platform: "Instagram", name: "Story", quantity: 3, unitRate: 4000 }, { platform: "YouTube", name: "Short", quantity: 1, unitRate: 8000 }],
+      packages: [], discountAmount: 5000, taxRate: 18,
+    }))).body;
+    expect(created.totals).toMatchObject({ subtotal: 50000, discount: 5000, tax: 8100, total: 53100 });
+    const withPackage = (await s.json("POST", "/api/v1/quotations", quotationBody(client.id, { items: [], packages: [{ name: pack.name, individualValue: pack.individualValue, finalPrice: pack.finalPrice }], discountAmount: 0, taxRate: 0 }))).body;
+    expect(withPackage.totals.total).toBe(39000);
+
+    const pdf = await s.call("POST", `/api/v1/quotations/${created.id}/generate/pdf`);
+    expect(new TextDecoder().decode(new Uint8Array(await pdf.arrayBuffer()).slice(0, 4))).toBe("%PDF");
+    const xlsx = await s.call("POST", `/api/v1/quotations/${created.id}/generate/xlsx`);
+    expect(new TextDecoder().decode(new Uint8Array(await xlsx.arrayBuffer()).slice(0, 2))).toBe("PK");
+
+    const before = t.email.sent.length;
+    const sent = (await s.json("POST", `/api/v1/quotations/${created.id}/send`, { recipient: "priya@acme.test", subject: "Quote", message: "Hi", includeExcel: true, idempotencyKey: "e2e-1" })).body;
+    expect(sent.status).toBe("sent");
+    expect(t.email.sent.length).toBe(before + 1);
+    expect(t.email.sent[before].attachments).toHaveLength(2);
+    expect((await s.json("GET", `/api/v1/quotations/${created.id}`)).body.quotation.status).toBe("Sent");
+    const events = (await s.json("GET", `/api/v1/quotations/${created.id}/history`)).body.map((e: any) => e.type);
+    expect(events).toEqual(expect.arrayContaining(["QUOTATION_CREATED", "QUOTATION_GENERATED", "QUOTATION_SENT"]));
+    expect((await s.json("GET", "/api/v1/dashboard")).body.metrics).toMatchObject({ totalQuotations: 2, sent: 1, drafts: 1 });
+  });
+});
