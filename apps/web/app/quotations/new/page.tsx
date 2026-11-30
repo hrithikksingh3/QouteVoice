@@ -63,7 +63,7 @@ export default function NewQuote(){
     let savedSuccessfully=false, retryConflict=false;
     try{
       const result=await api<{id:string}>(idRef.current?"/quotations/"+idRef.current:"/quotations",{method:idRef.current?"PUT":"POST",body:payload});
-      if(!idRef.current){idRef.current=result.id;setId(result.id);history.replaceState(null,"","/quotations/new?draft="+result.id)}
+      if(!idRef.current){idRef.current=result.id;setId(result.id);history.replaceState(null,"","/quotations/new/?draft="+result.id)}
       savedRevision.current=revisionBeingSaved;setSaved(new Date().toLocaleTimeString());setError("");conflictRetry.current=false;savedSuccessfully=true;
       if(editRevision.current===revisionBeingSaved)setDirty(false);
     }catch(e){
@@ -87,7 +87,7 @@ export default function NewQuote(){
   const platforms=useMemo(()=>Array.from(new Set(catalog.map(x=>x.platform))),[catalog]);
   function set<K extends keyof Draft>(key:K,value:Draft[K]){editRevision.current++;setDirty(true);setDraft(d=>({...d,[key]:value}));setError("")}
   if(!ready)return <Shell><div className="card"><h1>Quotation builder</h1><p role={error?"alert":"status"}>{error||"Loading your catalog and defaults…"}</p>{error&&<Link href="/dashboard">Back to overview</Link>}</div></Shell>;
-  return <Shell><header className="topbar"><div><div className="eyebrow">Your next collaboration</div><h1 className="title">{id?"Edit quotation":"Create a quotation"}</h1><p className="muted" role="status">{saving?"Saving draft…":dirty?"Saving changes…":saved?"Saved at "+saved:"Drafts save automatically once client, campaign and items are added."}</p></div>{id&&valid&&!saving&&!dirty?<Link className="button" href={"/quotations/"+id}>Preview & generate →</Link>:<button className="button" disabled>{saving||dirty?"Saving draft…":"Complete draft to preview"}</button>}</header>
+  return <Shell><header className="topbar"><div><div className="eyebrow">Your next collaboration</div><h1 className="title">{id?"Edit quotation":"Create a quotation"}</h1><p className="muted" role="status">{saving?"Saving draft…":dirty?"Saving changes…":saved?"Saved at "+saved:"Drafts save automatically once client, campaign and items are added."}</p></div>{id&&valid&&!saving&&!dirty?<Link className="button" href={"/quotations/view/?id="+id}>Preview & generate →</Link>:<button className="button" disabled>{saving||dirty?"Saving draft…":"Complete draft to preview"}</button>}</header>
     {error&&<div className="error-notice" role="alert">{error}<button type="button" className="button secondary" onClick={()=>{setError("");setRetry(x=>x+1)}}>Retry save</button></div>}
     <div className="builder"><section className="stack">
       <div className="card"><h2>01 · Client & campaign</h2><div className="form-grid">

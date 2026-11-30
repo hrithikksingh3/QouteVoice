@@ -30,7 +30,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       }) });
       // Remove tokens left by versions of the app that used browser storage.
       ["accessToken", "refreshToken", "userEmail"].forEach(key => sessionStorage.removeItem(key));
-      router.replace(registering ? "/settings?welcome=1" : "/dashboard");
+      router.replace(registering ? "/settings/?welcome=1" : "/dashboard");
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : "We couldn't complete your request. Please try again.");
     } finally { setBusy(false); }

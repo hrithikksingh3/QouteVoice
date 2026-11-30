@@ -143,7 +143,7 @@ async function sendLink(c: Ctx, user: { Id: string; Email: string; PasswordHash:
   const link = `${(c.env.WEB_ORIGIN || "").replace(/\/$/, "")}/${page}/#token=${encodeURIComponent(token)}&email=${encodeURIComponent(user.Email)}`;
   try {
     await c.var.deps.email.send(user.Email, subject, `Use this link within 30 minutes:\n${link}\n\nIf you did not request this, ignore this message.`, [], crypto.randomUUID());
-  } catch { console.warn("Account email delivery failed."); }
+  } catch (error) { console.warn(`Account email delivery failed: ${String((error as Error)?.message).slice(0, 120)}`); }
 }
 
 async function readTicket(c: Ctx, token: string, purpose: string) {

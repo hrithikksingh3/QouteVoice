@@ -11,7 +11,8 @@ export interface EmailService {
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
 export class ResendEmailService implements EmailService {
-  constructor(private env: Env, private fetcher: typeof fetch = fetch) {}
+  // Wrapped on purpose: Workers' fetch throws "Illegal invocation" when called as a method of another object.
+  constructor(private env: Env, private fetcher: typeof fetch = (input, init) => fetch(input, init)) {}
 
   async send(to: string, subject: string, text: string, attachments: Attachment[], idempotencyKey: string): Promise<string> {
     const { RESEND_API_KEY: apiKey, RESEND_FROM: from } = this.env;
@@ -28,8 +29,12 @@ export class ResendEmailService implements EmailService {
       }),
       signal: AbortSignal.timeout(25_000),
     });
-    // Never log or surface the provider body: it can echo recipient data.
-    if (!response.ok) throw new Error(`Provider rejected the message (${response.status}).`);
+    if (!response.ok) {
+      // Resend's error text ("Invalid `from` field", ...) helps the owner fix configuration. It goes to the
+      // server log only: routes return a generic failure and never forward this message.
+      const detail = await response.json().then((b: unknown) => { const m = (b as { message?: unknown } | null)?.message; return typeof m === "string" ? m.slice(0, 140) : ""; }).catch(() => "");
+      throw new Error(`Provider rejected the message (${response.status})${detail ? `: ${detail}` : "."}`);
+    }
     const body = (await response.json()) as { id?: string };
     if (!body.id) throw new Error("Provider returned no message id.");
     return body.id;

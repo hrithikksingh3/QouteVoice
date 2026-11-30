@@ -93,7 +93,7 @@ test('an existing saved draft unlocks Preview & generate even when the API inclu
   },{search:'?draft=quote-1'});
   let view;await act(async()=>{view=create(React.createElement(NewQuote));await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve))});
   const preview=view.root.findAllByType('a').find(link=>link.children.join('').includes('Preview & generate'));
-  assert.ok(preview);assert.equal(preview.props.href,'/quotations/quote-1');
+  assert.ok(preview);assert.equal(preview.props.href,'/quotations/view/?id=quote-1'); // the static export has no /quotations/<id> page
   await act(async()=>view.unmount());
 });
 test('a pricing-preview request failure does not lock a saved quotation',async()=>{
@@ -109,4 +109,32 @@ test('a pricing-preview request failure does not lock a saved quotation',async()
   let view;await act(async()=>{view=create(React.createElement(NewQuote));await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve));await new Promise(resolve=>setImmediate(resolve))});
   assert.ok(view.root.findAllByType('a').some(link=>link.children.join('').includes('Preview & generate')));
   await act(async()=>view.unmount());
+});
+
+test('every internal link and navigation target points at a page that exists in the static export', () => {
+  const appDir = path.join(root, 'app');
+  const pages = new Set(['/']);
+  (function walk(dir, prefix) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), prefix + '/' + entry.name);
+      else if (entry.name === 'page.tsx' && prefix) pages.add(prefix);
+    }
+  })(appDir, '');
+  const files = [];
+  (function collect(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) collect(full); else if (/\.(tsx|ts)$/.test(entry.name)) files.push(full);
+    }
+  })(appDir);
+  for (const dir of ['components']) fs.readdirSync(path.join(root, dir)).forEach(f => files.push(path.join(root, dir, f)));
+  const bad = [];
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8');
+    for (const m of source.matchAll(/(?:href=\{?|push\(|replace\(|replaceState\(null,"",)\s*["'`](\/[a-zA-Z0-9\-\/]*)/g)) {
+      const target = m[1].replace(/\/$/, '') || '/';
+      if (!pages.has(target)) bad.push(path.relative(root, file) + ' -> ' + m[1]);
+    }
+  }
+  assert.deepEqual(bad, [], 'links to routes with no page: ' + bad.join(', '));
 });

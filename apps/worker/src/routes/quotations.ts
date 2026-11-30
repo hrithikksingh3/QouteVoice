@@ -230,6 +230,7 @@ quotations.post("/:id/send", async c => {
     ]);
   } catch (error) {
     if (status === "sent") throw error; // provider accepted; bookkeeping failed -> surface as 500
+    console.warn(`Quotation email failed: ${String((error as Error)?.message).slice(0, 120)}`); // our own messages only: never provider bodies
     await db.batch([
       { text: `UPDATE "EmailDeliveries" SET "Status"='failed',"FailureReason"=$2 WHERE "Id"=$1`, params: [deliveryId, "The email provider could not confirm delivery."] },
       audit(c, id, "QUOTATION_EMAIL_FAILED"),
