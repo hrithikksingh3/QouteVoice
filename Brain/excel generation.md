@@ -1,0 +1,3 @@
+# Excel generation
+
+`documents/xlsx.ts` writes OOXML directly (fflate zip, stored). Sheets: **Quotation Summary**, **Deliverables**, **Packages**, **Terms & Conditions**. Header row in the brand colour, frozen first row, column widths, `#,##0.00` money format, borders, A4 fit-to-width print setup and print areas. Line amounts, subtotal, tax and total are formulas (`ROUND(C*D,2)`, `SUM(...)`, …) with cached values; a "Server verified total" cell keeps the authoritative figure. Text is stored as inline strings, XML-escaped, with an apostrophe prefix for values starting with `= + - @`. No sheet protection is applied.

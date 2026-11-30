@@ -1,0 +1,39 @@
+# Render Blueprint: the frontend as a free Static Site (always on, no cold starts, no sleeping).
+# The API runs on Cloudflare Workers (see apps/worker). Deploy the Worker first, then replace
+# YOUR-SUBDOMAIN below with your workers.dev subdomain (or your custom API hostname).
+services:
+  - type: web
+    runtime: static
+    name: quotevoice
+    buildCommand: npm ci && npm run build:web
+    staticPublishPath: apps/web/out
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.0
+      # Leave unset so the browser calls /api/v1 on this same origin (cookies stay first-party);
+      # the rewrite below forwards it to the Worker.
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://quotevoice-api.YOUR-SUBDOMAIN.workers.dev/api/*
+      # Render's docs do not state whether a rewrite forwards cookies. If sign-in does not stick,
+      # use the fallback in Brain/deploy.md (custom domain, or direct cross-origin mode).
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"

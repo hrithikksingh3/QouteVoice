@@ -1,0 +1,11 @@
+# Copy to apps/worker/.dev.vars (git-ignored) for `npm run dev`. Production uses `wrangler secret put`.
+# Neon: copy the *pooled* connection string from the Neon dashboard.
+DATABASE_URL=postgresql://user:password@ep-xxxx-pooler.region.aws.neon.tech/neondb?sslmode=require
+# At least 32 random bytes, e.g.:  node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+JWT_KEY=replace-with-a-long-random-secret-of-at-least-32-bytes
+ALLOWED_ORIGINS=http://localhost:3000
+WEB_ORIGIN=http://localhost:3000
+AUTH_SECURE_COOKIES=false
+# Optional locally (account e-mails and quotation sending need them):
+RESEND_API_KEY=
+RESEND_FROM=QuoteVoice <quotes@your-verified-domain.com>

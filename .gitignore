@@ -1,0 +1,16 @@
+node_modules/
+.next/
+.next-dev/
+.next-verification/
+apps/web/out/
+apps/worker/dist/
+apps/worker/.wrangler/
+apps/worker/.dev.vars
+bin/
+obj/
+.env
+.env.local
+*.user
+*.db
+artifacts/
+*.tsbuildinfo

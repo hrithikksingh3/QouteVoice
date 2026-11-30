@@ -1,0 +1,20 @@
+using System.ComponentModel.DataAnnotations;
+using QuoteVoice.Api.Domain;
+
+namespace QuoteVoice.Api.Contracts;
+public sealed record RegisterRequest([Required, EmailAddress, StringLength(254)] string Email, [Required, MinLength(12), MaxLength(128)] string Password, [Required, StringLength(120)] string DisplayName);
+public sealed record LoginRequest([Required, EmailAddress, StringLength(254)] string Email, [Required, MaxLength(128)] string Password);
+public sealed record TokenRequest([Required] string RefreshToken);
+public sealed record ClientRequest([Required, StringLength(160)] string Name, [StringLength(160)] string? Company, [EmailAddress, StringLength(254)] string? Email, [Phone, StringLength(40)] string? Phone, [StringLength(1000)] string? Address, [StringLength(500)] string? TaxInformation, [StringLength(4000)] string? Notes);
+public sealed record DeliverableRequest([Required, StringLength(80)] string Platform, [Required, StringLength(160)] string Name, [Range(typeof(decimal), "0", "1000000000")] decimal DefaultRate, [StringLength(3, MinimumLength = 3)] string Currency, [StringLength(2000)] string? Description, bool Active = true, [Range(0, 10000)] int DisplayOrder = 0, [Range(1, 100000)] int? DurationMinutes = null, [Range(0, 1000)] int? RevisionCount = null, [StringLength(4000)] string? Notes = null);
+public sealed record ProfileRequest([Required, StringLength(120)] string Name, [StringLength(160)] string? BusinessName, [Phone, StringLength(40)] string? Phone, [Url, StringLength(500)] string? Website, [StringLength(1000)] string? Address, [StringLength(80)] string? TaxIdentifier, [Required, StringLength(3, MinimumLength = 3)] string Currency, [Required, StringLength(80)] string Timezone, [Required, StringLength(20)] string QuotationPrefix, [StringLength(12000)] string? DefaultTerms, [StringLength(4000)] string? DefaultPaymentTerms, [RegularExpression("^#[0-9A-Fa-f]{6}$")] string BrandColor);
+public sealed record PackageItemRequest(Guid DeliverableId, [Range(1, 10000)] int Quantity, [Range(typeof(decimal), "0", "1000000000")] decimal? UnitRate = null);
+public sealed record PackageRequest([Required, StringLength(160)] string Name, [StringLength(4000)] string? Description, [Range(typeof(decimal), "0", "1000000000")] decimal? CustomPrice, [Range(typeof(decimal), "0", "1000000000")] decimal DiscountAmount, bool Active, [Required, MinLength(1), MaxLength(200)] List<PackageItemRequest> Items);
+public sealed record SocialPlatformRequest([Required, StringLength(80)] string Name, bool Active = true, [Range(0, 10000)] int DisplayOrder = 0);
+public sealed record SocialProfileRequest([Required, StringLength(80)] string Platform, [Required, StringLength(160)] string Handle, [Url] string? Url = null);
+public sealed record QuoteItemRequest([Required, StringLength(80)] string Platform, [Required, StringLength(160)] string Name, [Range(1,10000)] int Quantity, [Range(typeof(decimal),"0","10000000")] decimal UnitRate, [StringLength(2000)] string? Description = null);
+public sealed record QuotePackageRequest([Required, StringLength(160)] string Name, [Range(typeof(decimal),"0","1000000000")] decimal IndividualValue, [Range(typeof(decimal),"0","1000000000")] decimal FinalPrice, [StringLength(4000)] string? Description = null);
+public sealed record QuotationRequest(Guid ClientId, [Required, StringLength(180)] string CampaignName, DateOnly IssueDate, DateOnly ExpiryDate, [Required, RegularExpression("^[A-Z]{3}$")] string Currency, decimal DiscountAmount, decimal TaxRate, decimal AdjustmentAmount, [StringLength(4000)] string? PaymentTerms, [StringLength(12000)] string? Terms, [StringLength(4000)] string? Notes, [Required, MaxLength(200)] List<QuoteItemRequest> Items, [Required, MaxLength(200)] List<QuotePackageRequest> Packages);
+public sealed record QuoteStatusRequest(QuotationStatus Status);
+public sealed record SendQuoteRequest([Required, EmailAddress] string Recipient, [Required, StringLength(150)] string Subject, [Required, StringLength(4000)] string Message, bool IncludeExcel, [Required, StringLength(100)] string IdempotencyKey);
+

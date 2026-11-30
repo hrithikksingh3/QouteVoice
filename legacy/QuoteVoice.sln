@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuoteVoice.Api", "apps\api\QuoteVoice.Api.csproj", "{C2F6A53D-229A-4F4D-94D1-A6C8F3847052}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuoteVoice.Api.Tests", "tests\QuoteVoice.Api.Tests\QuoteVoice.Api.Tests.csproj", "{EA0A4D99-E46A-4703-BB9B-263379D2D34A}"
+EndProject
+Global
+ GlobalSection(SolutionConfigurationPlatforms) = preSolution
+  Debug|Any CPU = Debug|Any CPU
+  Release|Any CPU = Release|Any CPU
+ EndGlobalSection
+ GlobalSection(ProjectConfigurationPlatforms) = postSolution
+  {C2F6A53D-229A-4F4D-94D1-A6C8F3847052}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {C2F6A53D-229A-4F4D-94D1-A6C8F3847052}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {C2F6A53D-229A-4F4D-94D1-A6C8F3847052}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {C2F6A53D-229A-4F4D-94D1-A6C8F3847052}.Release|Any CPU.Build.0 = Release|Any CPU
+  {EA0A4D99-E46A-4703-BB9B-263379D2D34A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+  {EA0A4D99-E46A-4703-BB9B-263379D2D34A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+  {EA0A4D99-E46A-4703-BB9B-263379D2D34A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+  {EA0A4D99-E46A-4703-BB9B-263379D2D34A}.Release|Any CPU.Build.0 = Release|Any CPU
+ EndGlobalSection
+EndGlobal

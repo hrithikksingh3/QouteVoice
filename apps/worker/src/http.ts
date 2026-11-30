@@ -1,0 +1,69 @@
+import type { Context, MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
+import type { Deps, Env } from "./env";
+import { HttpError } from "./errors";
+import { verifyJwt } from "./security";
+import type { ZodType } from "zod";
+
+export type AppEnv = { Bindings: Env; Variables: { deps: Deps; userId: string; requestId: string } };
+export type Ctx = Context<AppEnv>;
+
+export const allowedOrigins = (env: Env): string[] =>
+  (env.ALLOWED_ORIGINS ?? "").split(",").map(s => s.trim().replace(/\/$/, "")).filter(Boolean);
+
+export const jwtSettings = (env: Env) => ({
+  iss: env.JWT_ISSUER || "QuoteVoice", aud: env.JWT_AUDIENCE || "QuoteVoice.Web",
+});
+
+export async function body<T>(c: Ctx, schema: ZodType<T>): Promise<T> {
+  let json: unknown;
+  try { json = await c.req.json(); } catch { throw new HttpError(400, "VALIDATION_ERROR", "Please check the information you entered."); }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) throw new HttpError(400, "VALIDATION_ERROR", "Please check the information you entered.");
+  return parsed.data;
+}
+
+export function uuidParam(c: Ctx, name = "id"): string {
+  const value = c.req.param(name) ?? "";
+  if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value))
+    throw new HttpError(404, "NOT_FOUND", "The requested item could not be found.");
+  return value.toLowerCase();
+}
+
+export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const unauthorized = new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
+  const token = getCookie(c, "qv_access");
+  if (!token) throw unauthorized;
+  const { iss, aud } = jwtSettings(c.env);
+  const claims = await verifyJwt(token, c.env.JWT_KEY, { iss, aud });
+  if (!claims || claims.typ !== "access" || typeof claims.sub !== "string" || typeof claims.sid !== "string") throw unauthorized;
+  // Sessions are revocable: logout and password reset take effect immediately.
+  const rows = await c.var.deps.db.query(
+    `SELECT 1 FROM "RefreshSessions" WHERE "Id"=$1::uuid AND "UserId"=$2::uuid AND "RevokedAt" IS NULL AND "ExpiresAt">now()`,
+    [claims.sid, claims.sub]);
+  if (!rows.length) throw unauthorized;
+  c.set("userId", claims.sub);
+  await next();
+};
+
+/** Fixed-window limiter stored in Postgres so it holds across Worker isolates. */
+export async function rateLimit(c: Ctx, key: string, max: number, windowSeconds = 60): Promise<void> {
+  const window = Math.floor(Date.now() / 1000 / windowSeconds);
+  const rows = await c.var.deps.db.query<{ Count: number }>(
+    `INSERT INTO "RateLimits" ("Key","Window","Count") VALUES ($1,$2,1)
+     ON CONFLICT ("Key","Window") DO UPDATE SET "Count"="RateLimits"."Count"+1 RETURNING "Count"`, [key, window]);
+  if (Math.random() < 0.02)
+    await c.var.deps.db.query(`DELETE FROM "RateLimits" WHERE "Window"<$1`, [window - 5]).catch(() => undefined);
+  if ((rows[0]?.Count ?? 0) > max) throw new HttpError(429, "RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
+}
+
+export const clientIp = (c: Ctx) => c.req.header("cf-connecting-ip") ?? "unknown";
+
+export function pageParams(c: Ctx) {
+  const page = Math.min(100_000, Math.max(1, parseInt(c.req.query("page") ?? "1", 10) || 1));
+  const pageSize = Math.min(100, Math.max(1, parseInt(c.req.query("pageSize") ?? "20", 10) || 20));
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+/** Escapes LIKE wildcards so a search term is treated literally. */
+export const likePattern = (term: string) => "%" + term.replace(/[\\%_]/g, m => "\\" + m) + "%";

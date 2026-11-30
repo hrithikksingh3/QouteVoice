@@ -1,0 +1,79 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import { deriveAuthKey } from "@/lib/kdf";
+import { Brand } from "./Brand";
+
+export function AuthForm({ mode }: { mode: "login" | "register" }) {
+  const registering = mode === "register";
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      // Key stretching happens here, in the browser; the API never receives the password itself.
+      const derived = await deriveAuthKey(email, password);
+      await api("/auth/" + mode, { method: "POST", body: JSON.stringify({
+        email: email.trim(), password: derived, ...(registering ? { displayName: name.trim() } : {})
+      }) });
+      // Remove tokens left by versions of the app that used browser storage.
+      ["accessToken", "refreshToken", "userEmail"].forEach(key => sessionStorage.removeItem(key));
+      router.replace(registering ? "/settings?welcome=1" : "/dashboard");
+    } catch (exception) {
+      setError(exception instanceof Error ? exception.message : "We couldn't complete your request. Please try again.");
+    } finally { setBusy(false); }
+  }
+
+  return <main className="auth-layout">
+    <section className="auth-story">
+      <Brand light />
+      <div className="auth-story-copy">
+        <span className="section-kicker"><span className="live-dot" /> BUILT FOR YOUR INDEPENDENT BUSINESS</span>
+        <h1>Your talent.<br />Your terms.<br /><em>Your next yes.</em></h1>
+        <p>Bring your services, clients and proposals together. Send work you’re proud to put your name on.</p>
+        <div className="proposal-art" aria-hidden="true">
+          <div className="proposal-art-top"><span>YOUR NEXT COLLABORATION</span><span className="art-label">Ready to send ↗</span></div>
+          <h3>A good first impression.<br />Every single time.</h3>
+          <div className="art-lines"><i /><i /><i /></div>
+          <div className="art-footer"><span>Clear scope. Thoughtful details.</span><b>Made by you.</b></div>
+        </div>
+      </div>
+      <p className="story-footnote">A little less admin. A lot more creating.</p>
+    </section>
+    <section className="auth-panel">
+      <div className="auth-switch">{registering ? "Already have an account?" : "New to QuoteVoice?"} <Link href={registering ? "/login" : "/register"}>{registering ? "Sign in" : "Create an account"} <span aria-hidden="true">↗</span></Link></div>
+      <div className="auth-form-wrap">
+        <span className="form-kicker">{registering ? "LET’S MAKE IT OFFICIAL" : "YOUR WORKSPACE AWAITS"}</span>
+        <h2>{registering ? "Make room for your next big idea." : "Welcome back."}</h2>
+        <p className="form-intro">{registering ? "Create your account, set your rates and turn a conversation into a clear proposal." : "Sign in to pick up where you left off. Your clients and quotations are right here."}</p>
+        <form className="stack auth-form" onSubmit={submit} aria-busy={busy}>
+          {error && <div className="error-notice" role="alert"><span aria-hidden="true">!</span><div>{error}</div></div>}
+          {registering && <label className="field">Your name<input required minLength={1} maxLength={120} autoComplete="name" placeholder="How should we call you?" value={name} onChange={e => setName(e.target.value)} disabled={busy} /></label>}
+          <label className="field">Email address<input required maxLength={254} type="email" autoComplete="email" placeholder="you@yourstudio.com" value={email} onChange={e => setEmail(e.target.value)} disabled={busy} /></label>
+          <label className="field">Password
+            <span className="password-field"><input required minLength={registering ? 12 : 1} maxLength={128} type={visible ? "text" : "password"} autoComplete={registering ? "new-password" : "current-password"} placeholder={registering ? "Create a strong password" : "Enter your password"} value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
+              <button type="button" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? "Hide" : "Show"}</button>
+            </span>
+            {registering && <span className="field-hint">Use at least 12 characters. A memorable phrase works well.</span>}
+          </label>
+          <button className="button auth-submit" disabled={busy} type="submit">{busy ? <><span className="spinner" /> {registering ? "Creating your account…" : "Signing in…"}</> : <>{registering ? "Create your account" : "Sign in"} <span aria-hidden="true">→</span></>}</button>
+          {!registering && <Link href="/forgot-password">Forgot your password?</Link>}
+        </form>
+        <p className="auth-assurance"><span aria-hidden="true">◇</span> Your workspace. Your rates. Your way.</p>
+      </div>
+      <footer className="auth-footer">QuoteVoice <span>Thoughtful proposals for creative people.</span></footer>
+    </section>
+  </main>;
+}

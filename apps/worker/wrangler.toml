@@ -1,0 +1,29 @@
+name = "quotevoice-api"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+# Free plan: 100,000 requests/day, 10 ms CPU per request, 3 MB compressed bundle.
+
+[vars]
+JWT_ISSUER = "QuoteVoice"
+JWT_AUDIENCE = "QuoteVoice.Web"
+ACCESS_TOKEN_MINUTES = "15"
+REFRESH_TOKEN_DAYS = "14"
+AUTH_SECURE_COOKIES = "true"
+AUTH_SAME_SITE = "Strict"
+# Replace with your Render static-site origin (no trailing slash). Comma-separate several.
+ALLOWED_ORIGINS = "https://quotevoice.onrender.com"
+WEB_ORIGIN = "https://quotevoice.onrender.com"
+
+# Logo storage. Create once:  npx wrangler kv namespace create FILES   then paste the id below.
+[[kv_namespaces]]
+binding = "FILES"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Daily housekeeping only. Do NOT ping the database every few minutes: that would keep
+# Neon's free compute awake 24/7 and exhaust its monthly compute-hour allowance.
+[triggers]
+crons = ["17 3 * * *"]
+
+# Secrets (never put these here): npx wrangler secret put DATABASE_URL | JWT_KEY | RESEND_API_KEY | RESEND_FROM

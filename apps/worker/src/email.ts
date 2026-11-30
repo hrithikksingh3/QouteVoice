@@ -1,0 +1,37 @@
+import type { Env } from "./env";
+import { base64 } from "./security";
+
+export interface Attachment { name: string; bytes: Uint8Array; contentType: string }
+
+export interface EmailService {
+  /** Returns the provider message id. Throws on any failure. */
+  send(to: string, subject: string, text: string, attachments: Attachment[], idempotencyKey: string): Promise<string>;
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+export class ResendEmailService implements EmailService {
+  constructor(private env: Env, private fetcher: typeof fetch = fetch) {}
+
+  async send(to: string, subject: string, text: string, attachments: Attachment[], idempotencyKey: string): Promise<string> {
+    const { RESEND_API_KEY: apiKey, RESEND_FROM: from } = this.env;
+    if (!apiKey || !from) throw new Error("Resend is not configured.");
+    if (attachments.reduce((n, a) => n + a.bytes.length, 0) > 30_000_000) throw new Error("Attachments too large.");
+    const response = await this.fetcher("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({
+        from, to: [to], subject, text,
+        html: `<div style="font-family:Arial,sans-serif;white-space:pre-wrap">${escapeHtml(text)}</div>`,
+        ...(this.env.RESEND_REPLY_TO ? { reply_to: this.env.RESEND_REPLY_TO } : {}),
+        attachments: attachments.map(a => ({ filename: a.name, content: base64(a.bytes) })),
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    // Never log or surface the provider body: it can echo recipient data.
+    if (!response.ok) throw new Error(`Provider rejected the message (${response.status}).`);
+    const body = (await response.json()) as { id?: string };
+    if (!body.id) throw new Error("Provider returned no message id.");
+    return body.id;
+  }
+}

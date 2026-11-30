@@ -1,0 +1,25 @@
+{
+  "name": "quotevoice",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "apps/worker"
+  ],
+  "overrides": {
+    "postcss": "8.5.29",
+    "sharp": "0.35.5"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:worker": "npm run dev --workspace=@quotevoice/worker",
+    "dev:web": "NEXT_PUBLIC_API_URL=http://localhost:8787/api/v1 npm run dev --workspace=@quotevoice/web",
+    "db:migrate": "node scripts/migrate.mjs",
+    "test": "npm run test:worker && npm run test:web",
+    "test:worker": "npm run test --workspace=@quotevoice/worker",
+    "test:web": "node --test tests/web/kdf.test.cjs tests/web/forms.test.cjs",
+    "typecheck": "npm run typecheck --workspace=@quotevoice/web && npm run typecheck --workspace=@quotevoice/worker",
+    "lint:web": "npm run lint --workspace=@quotevoice/web",
+    "build:web": "npm run build --workspace=@quotevoice/web",
+    "deploy:worker": "npm run deploy --workspace=@quotevoice/worker"
+  }
+}

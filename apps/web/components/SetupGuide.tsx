@@ -1,0 +1,6 @@
+"use client";
+import Link from "next/link";
+export function SetupGuide({services,clients,quotations}:{services:number;clients:number;quotations:number}){
+ const steps=[{title:'Your business',text:'Name, currency, branding and default terms.',href:'/settings?tab=profile',done:false},{title:'Add a service',text:'Choose a platform, service and your rate.',href:'/settings?tab=services',done:services>0},{title:'Add a client',text:'Who are you preparing a proposal for?',href:'/clients',done:clients>0},{title:'Create your quotation',text:'Choose scope, review pricing, then generate and send.',href:'/quotations/new',done:quotations>0}];
+ return <section className="setup-guide"><div><span className="eyebrow">Start here</span><h2>Your first proposal, in four steps.</h2><p className="muted">Follow the steps below, or add a client and services directly inside the quotation builder. Packages and social profiles are optional.</p></div><ol className="setup-steps">{steps.map((s,i)=><li key={s.title}><Link href={s.href}><span className={'step-number '+(s.done?'done':'')}>{s.done?'✓':i+1}</span><strong>{s.title}</strong><p>{s.text}</p><span>{s.done?'Manage':'Get started'} →</span></Link></li>)}</ol></section>;
+}

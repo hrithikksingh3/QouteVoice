@@ -1,0 +1,254 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { type AppEnv, type Ctx, body, likePattern, pageParams, uuidParam } from "../http";
+import { STATUS_NAMES, auditQuery, camelDeep, compact, insertMany, withStatusName, type Query } from "../db";
+import { conflict, notFound, validation } from "../errors";
+import { calculate, round2, type Totals } from "../money";
+import { quotationSchema, sendSchema, statusSchema, type QuotationInput } from "../schemas";
+import { sha256Hex } from "../security";
+import { fileIdFromUrl } from "../storage";
+import { buildPdf } from "../documents/pdf";
+import { buildXlsx } from "../documents/xlsx";
+import type { Attachment } from "../email";
+
+export const quotations = new Hono<AppEnv>();
+
+const FULL = `
+SELECT to_jsonb(q.*) || jsonb_build_object(
+  'Client', (SELECT to_jsonb(c.*) FROM "Clients" c WHERE c."Id"=q."ClientId"),
+  'Items', COALESCE((SELECT jsonb_agg(to_jsonb(i.*) - 'Position' ORDER BY i."Position") FROM "QuotationItem" i WHERE i."QuotationId"=q."Id"),'[]'::jsonb),
+  'Packages', COALESCE((SELECT jsonb_agg(to_jsonb(p.*) - 'Position' ORDER BY p."Position") FROM "QuotationPackage" p WHERE p."QuotationId"=q."Id"),'[]'::jsonb)
+) AS doc FROM "Quotations" q WHERE q."Id"=$2 AND q."UserId"=$1 AND q."DeletedAt" IS NULL`;
+
+const money = (n: number) => round2(n).toFixed(2);
+
+async function full(c: Ctx, id: string) {
+  const [row] = await c.var.deps.db.query(FULL, [c.var.userId, id]);
+  return row ? withStatusName(camelDeep(row.doc)) : null;
+}
+async function mustFull(c: Ctx, id: string) {
+  const q = await full(c, id);
+  if (!q) throw notFound();
+  return q;
+}
+
+const totalsOf = (q: any): Totals => calculate(q.items, q.packages, q.discountAmount, q.taxRate, q.adjustmentAmount);
+
+function checkDates(r: QuotationInput) {
+  if (r.expiryDate < r.issueDate || Number(r.issueDate.slice(0, 4)) < 2000) throw validation("Invalid dates.");
+}
+
+async function nextNumber(c: Ctx): Promise<string> {
+  const [p] = await c.var.deps.db.query<{ QuotationPrefix: string }>(`SELECT "QuotationPrefix" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
+  // Random suffix avoids count+1 collisions under concurrent creation.
+  return `${p?.QuotationPrefix ?? "QV-Q"}-${new Date().getUTCFullYear()}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+}
+
+function lineQueries(id: string, items: QuotationInput["items"], packages: QuotationInput["packages"]): Query[] {
+  return compact([
+    insertMany("QuotationItem", ["Id", "QuotationId", "Platform", "Name", "Description", "Quantity", "UnitRate", "Position"],
+      items.map((x, i) => [crypto.randomUUID(), id, x.platform, x.name, x.description, x.quantity, money(x.unitRate), i])),
+    insertMany("QuotationPackage", ["Id", "QuotationId", "Name", "Description", "IndividualValue", "FinalPrice", "Position"],
+      packages.map((x, i) => [crypto.randomUUID(), id, x.name, x.description, money(x.individualValue), money(x.finalPrice), i])),
+  ]);
+}
+
+async function validateRequest(c: Ctx, r: QuotationInput): Promise<Totals> {
+  checkDates(r);
+  const totals = calculate(r.items, r.packages, r.discountAmount, r.taxRate, r.adjustmentAmount);
+  const owned = await c.var.deps.db.query(`SELECT 1 FROM "Clients" WHERE "Id"=$1 AND "UserId"=$2 AND "DeletedAt" IS NULL`, [r.clientId, c.var.userId]);
+  if (!owned.length) throw notFound();
+  return totals;
+}
+
+const audit = (c: Ctx, id: string, type: string) => auditQuery(c.var.userId, type, "Quotation", id);
+
+quotations.get("/", async c => {
+  const { page, pageSize, offset } = pageParams(c);
+  const params: unknown[] = [c.var.userId];
+  let where = `q."UserId"=$1 AND q."DeletedAt" IS NULL`;
+  const status = c.req.query("status");
+  if (status) {
+    const index = /^\d+$/.test(status) ? Number(status) : STATUS_NAMES.findIndex(s => s.toLowerCase() === status.toLowerCase());
+    if (index < 0 || index >= STATUS_NAMES.length) throw validation();
+    params.push(index); where += ` AND q."Status"=$${params.length}`;
+  }
+  const clientId = c.req.query("clientId");
+  if (clientId) {
+    if (!/^[0-9a-fA-F-]{36}$/.test(clientId)) throw validation();
+    params.push(clientId); where += ` AND q."ClientId"=$${params.length}::uuid`;
+  }
+  const term = c.req.query("query")?.trim();
+  if (term) { params.push(likePattern(term)); where += ` AND (q."Number" ILIKE $${params.length} OR q."CampaignName" ILIKE $${params.length})`; }
+  const [rows, count] = await c.var.deps.db.batch([
+    { text: `SELECT to_jsonb(x) AS doc FROM (SELECT q."Id", q."Number", q."CampaignName", q."Status", q."IssueDate", q."ExpiryDate", cl."Name" AS "Client"
+             FROM "Quotations" q JOIN "Clients" cl ON cl."Id"=q."ClientId" WHERE ${where} ORDER BY q."CreatedAt" DESC LIMIT ${pageSize} OFFSET ${offset}) x`, params },
+    { text: `SELECT count(*)::int AS n FROM "Quotations" q WHERE ${where}`, params },
+  ]);
+  return c.json({ items: rows.map(r => withStatusName(camelDeep(r.doc))), total: count[0].n, page, pageSize });
+});
+
+const calcSchema = z.object({
+  items: z.array(z.object({ quantity: z.coerce.number(), unitRate: z.coerce.number() })).max(200),
+  packages: z.array(z.object({ finalPrice: z.coerce.number() })).max(200),
+  discountAmount: z.coerce.number().default(0), taxRate: z.coerce.number().default(0), adjustmentAmount: z.coerce.number().default(0),
+});
+quotations.post("/calculate", async c => {
+  const r = await body(c, calcSchema);
+  return c.json(calculate(r.items, r.packages, r.discountAmount, r.taxRate, r.adjustmentAmount));
+});
+
+quotations.get("/:id", async c => {
+  const q = await mustFull(c, uuidParam(c));
+  return c.json({ quotation: q, totals: totalsOf(q) });
+});
+
+quotations.get("/:id/history", async c => {
+  const id = uuidParam(c);
+  await mustFull(c, id);
+  const rows = await c.var.deps.db.query(
+    `SELECT to_jsonb(x) AS doc FROM (SELECT "Type","CreatedAt" FROM "AuditEvents" WHERE "UserId"=$1 AND "EntityId"=$2 ORDER BY "CreatedAt" DESC LIMIT 100) x`, [c.var.userId, id]);
+  return c.json(rows.map(r => camelDeep(r.doc)));
+});
+
+quotations.post("/", async c => {
+  const r = await body(c, quotationSchema);
+  const totals = await validateRequest(c, r);
+  const id = crypto.randomUUID(), number = await nextNumber(c);
+  try {
+    await c.var.deps.db.batch([
+      { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes")
+               VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14)`,
+        params: [id, c.var.userId, number, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes] },
+      ...lineQueries(id, r.items, r.packages), audit(c, id, "QUOTATION_CREATED"),
+    ]);
+  } catch { throw conflict(); }
+  return c.json({ id, number, totals }, 201);
+});
+
+quotations.put("/:id", async c => {
+  const id = uuidParam(c), r = await body(c, quotationSchema);
+  const [existing] = await c.var.deps.db.query<{ Status: number }>(
+    `SELECT "Status" FROM "Quotations" WHERE "Id"=$2 AND "UserId"=$1 AND "DeletedAt" IS NULL`, [c.var.userId, id]);
+  if (!existing) throw notFound();
+  if (existing.Status !== 0) throw conflict();
+  const totals = await validateRequest(c, r);
+  // The editor sends complete snapshots, so lines are replaced atomically; last valid save wins.
+  await c.var.deps.db.batch([
+    { text: `UPDATE "Quotations" SET "ClientId"=$3,"CampaignName"=$4,"IssueDate"=$5::date,"ExpiryDate"=$6::date,"Currency"=$7,"DiscountAmount"=$8,"TaxRate"=$9,
+             "AdjustmentAmount"=$10,"PaymentTerms"=$11,"Terms"=$12,"Notes"=$13,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status"=0 AND "DeletedAt" IS NULL`,
+      params: [c.var.userId, id, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes] },
+    { text: `DELETE FROM "QuotationItem" WHERE "QuotationId"=$1`, params: [id] },
+    { text: `DELETE FROM "QuotationPackage" WHERE "QuotationId"=$1`, params: [id] },
+    ...lineQueries(id, r.items, r.packages), audit(c, id, "QUOTATION_UPDATED"),
+  ]);
+  return c.json({ quotation: await mustFull(c, id), totals });
+});
+
+const TRANSITIONS: Record<string, string[]> = {
+  Draft: ["Cancelled"], Generated: ["Cancelled", "Expired"],
+  Sent: ["Accepted", "Rejected", "Expired", "Cancelled"], Viewed: ["Accepted", "Rejected", "Expired", "Cancelled"],
+};
+
+quotations.post("/:id/status", async c => {
+  const id = uuidParam(c), { status } = await body(c, statusSchema);
+  const q = await mustFull(c, id);
+  const today = new Date().toISOString().slice(0, 10);
+  if (!(TRANSITIONS[q.status] ?? []).includes(status) || (status === "Expired" && q.expiryDate >= today)) throw conflict();
+  await c.var.deps.db.batch([
+    { text: `UPDATE "Quotations" SET "Status"=$3,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status"=$4`, params: [c.var.userId, id, STATUS_NAMES.indexOf(status), STATUS_NAMES.indexOf(q.status)] },
+    audit(c, id, "QUOTATION_" + status.toUpperCase()),
+  ]);
+  return c.json({ status });
+});
+
+quotations.delete("/:id", async c => {
+  const id = uuidParam(c), q = await mustFull(c, id);
+  if (!["Draft", "Cancelled"].includes(q.status)) throw conflict();
+  await c.var.deps.db.batch([
+    { text: `UPDATE "Quotations" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1`, params: [c.var.userId, id] },
+    audit(c, id, "QUOTATION_DELETED"),
+  ]);
+  return c.body(null, 204);
+});
+
+const safeName = (number: string, ext: string) => `quotation-${number.replace(/[^A-Za-z0-9-]/g, "")}.${ext}`;
+const MIME = { pdf: "application/pdf", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } as const;
+
+async function render(c: Ctx, q: any, format: "pdf" | "xlsx") {
+  const [profileRow] = await c.var.deps.db.query(`SELECT to_jsonb(p.*) AS doc FROM "Profiles" p WHERE "UserId"=$1`, [c.var.userId]);
+  const profile = camelDeep(profileRow?.doc);
+  const totals = totalsOf(q);
+  if (format === "xlsx") return buildXlsx({ quote: q, profile, totals });
+  const logo = async (url?: string | null) => {
+    const id = fileIdFromUrl(url);
+    return id ? (await c.var.deps.files.read(id).catch(() => null)) ?? undefined : undefined;
+  };
+  return buildPdf({ quote: q, profile, totals, creatorLogo: await logo(profile.logoUrl), clientLogo: await logo(q.client?.logoUrl) });
+}
+
+quotations.post("/:id/generate/:format", async c => {
+  const id = uuidParam(c), format = c.req.param("format");
+  if (format !== "pdf" && format !== "xlsx") throw validation();
+  const q = await mustFull(c, id);
+  const bytes = await render(c, q, format);
+  // Downloading a sent/accepted quotation must never reset its business status.
+  await c.var.deps.db.batch(compact([
+    q.status === "Draft" ? { text: `UPDATE "Quotations" SET "Status"=1,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status"=0`, params: [c.var.userId, id] } : null,
+    audit(c, id, "QUOTATION_GENERATED"),
+  ]));
+  return new Response(bytes as unknown as BodyInit, { headers: {
+    "Content-Type": MIME[format], "Content-Disposition": `attachment; filename="${safeName(q.number, format)}"`, "Cache-Control": "no-store",
+  } });
+});
+
+quotations.post("/:id/send", async c => {
+  const id = uuidParam(c), r = await body(c, sendSchema), db = c.var.deps.db;
+  const q = await mustFull(c, id);
+  if (!["Draft", "Generated", "Sent"].includes(q.status)) throw conflict();
+  // Scope provider keys to owner and quotation: never disclose another tenant's delivery.
+  const key = (await sha256Hex(`${c.var.userId}:${id}:${r.idempotencyKey}`)).toUpperCase();
+  const [prior] = await db.query<{ Id: string; Status: string }>(`SELECT "Id","Status" FROM "EmailDeliveries" WHERE "QuotationId"=$1 AND "IdempotencyKey"=$2`, [id, key]);
+  if (prior) return c.json({ deliveryId: prior.Id, status: prior.Status, replayed: true });
+
+  const files: Attachment[] = [{ name: safeName(q.number, "pdf"), bytes: await render(c, q, "pdf"), contentType: MIME.pdf }];
+  if (r.includeExcel) files.push({ name: safeName(q.number, "xlsx"), bytes: await render(c, q, "xlsx"), contentType: MIME.xlsx });
+
+  const deliveryId = crypto.randomUUID();
+  // Claim the unique key before making the external side effect.
+  try {
+    await db.query(`INSERT INTO "EmailDeliveries" ("Id","QuotationId","IdempotencyKey","Recipient") VALUES ($1,$2,$3,$4)`, [deliveryId, id, key, r.recipient]);
+  } catch { throw conflict(); }
+  let status = "failed";
+  try {
+    const messageId = await c.var.deps.email.send(r.recipient, r.subject, r.message, files, key);
+    status = "sent";
+    await db.batch([
+      { text: `UPDATE "EmailDeliveries" SET "Status"='sent',"ProviderMessageId"=$2 WHERE "Id"=$1`, params: [deliveryId, messageId] },
+      { text: `UPDATE "Quotations" SET "Status"=2,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status" IN (0,1,2)`, params: [c.var.userId, id] },
+      audit(c, id, "QUOTATION_SENT"),
+    ]);
+  } catch (error) {
+    if (status === "sent") throw error; // provider accepted; bookkeeping failed -> surface as 500
+    await db.batch([
+      { text: `UPDATE "EmailDeliveries" SET "Status"='failed',"FailureReason"=$2 WHERE "Id"=$1`, params: [deliveryId, "The email provider could not confirm delivery."] },
+      audit(c, id, "QUOTATION_EMAIL_FAILED"),
+    ]);
+  }
+  return c.json({ deliveryId, status });
+});
+
+quotations.post("/:id/duplicate", async c => {
+  const id = uuidParam(c), source = await mustFull(c, id);
+  const copyId = crypto.randomUUID(), number = await nextNumber(c);
+  const day = new Date(); const expiry = new Date(day.getTime() + 30 * 86400_000);
+  await c.var.deps.db.batch([
+    { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes")
+             VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14)`,
+      params: [copyId, c.var.userId, number, source.clientId, source.campaignName, day.toISOString().slice(0, 10), expiry.toISOString().slice(0, 10), source.currency,
+        money(source.discountAmount), money(source.taxRate), money(source.adjustmentAmount), source.paymentTerms, source.terms, source.notes] },
+    ...lineQueries(copyId, source.items, source.packages), audit(c, copyId, "QUOTATION_CREATED"),
+  ]);
+  return c.json({ id: copyId, number }, 201);
+});
+

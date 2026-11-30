@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: quotevoice
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: change-me
+    ports: ["5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+  api:
+    build: { context: ., dockerfile: Dockerfile.api }
+    env_file: .env
+    environment: { ASPNETCORE_URLS: http://+:8080 }
+    ports: ["5080:8080"]
+    depends_on: [postgres]
+  web:
+    build: { context: ., dockerfile: Dockerfile.web }
+    environment: { API_URL: http://api:8080/api/v1, APP_ORIGIN: "${APP_ORIGIN:-http://localhost:3000}" }
+    ports: ["3000:3000"]
+    depends_on: [api]
+volumes: { postgres-data: {} }
+
