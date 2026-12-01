@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ts=require('typescript'),React=require('react'),{create,act}=require('react-test-renderer');
 global.IS_REACT_ACT_ENVIRONMENT=true;
 const root=path.resolve(__dirname,'../../apps/web');
+const webRequire=require('node:module').createRequire(path.join(root,'package.json')); // resolve next/* like the app does
 function component(file,api,runtime={}){
   const cache=new Map();
   function load(filename){
@@ -18,7 +19,7 @@ function component(file,api,runtime={}){
       if(id==='next/link')return ({children,...props})=>React.createElement('a',props,children);
       if(id.startsWith('@/'))return load(path.join(root,id.slice(2)));
       if(id.startsWith('.'))return load(path.join(path.dirname(filename),id));
-      return require(id);
+      return webRequire(id);
     };
     const schedule=runtime.setTimeout||setTimeout;
     const browserWindow={confirm:()=>true,setTimeout:schedule,clearTimeout,...runtime.window};
@@ -121,13 +122,14 @@ test('every internal link and navigation target points at a page that exists in 
     }
   })(appDir, '');
   const files = [];
-  (function collect(dir) {
+  function collect(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) collect(full); else if (/\.(tsx|ts)$/.test(entry.name)) files.push(full);
     }
-  })(appDir);
-  for (const dir of ['components']) fs.readdirSync(path.join(root, dir)).forEach(f => files.push(path.join(root, dir, f)));
+  }
+  collect(appDir);
+  collect(path.join(root, 'components'));
   const bad = [];
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
@@ -137,4 +139,25 @@ test('every internal link and navigation target points at a page that exists in 
     }
   }
   assert.deepEqual(bad, [], 'links to routes with no page: ' + bad.join(', '));
+});
+
+test('API paths never carry a trailing slash (the Worker routes /clients, not /clients/)', () => {
+  const bad = [];
+  const scan = file => {
+    const source = fs.readFileSync(file, 'utf8');
+    // A complete path literal is followed by `,` or `)`; a literal followed by `+` is a prefix being extended.
+    for (const m of source.matchAll(/\bapi[A-Za-z]*(?:<[^>]*>)?\(\s*["'`](\/[^"'`]*)["'`]\s*([,)+]?)/g)) {
+      if (m[2] === '+') { if (/\/\?/.test(m[1])) bad.push(path.relative(root, file) + ' -> ' + m[1]); continue; }
+      if (/\/(\?|$)/.test(m[1]) && m[1] !== '/') bad.push(path.relative(root, file) + ' -> ' + m[1]);
+    }
+  };
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full); else if (/\.(tsx|ts)$/.test(entry.name)) scan(full);
+    }
+  }
+  walk(path.join(root, 'app'));
+  walk(path.join(root, 'components'));
+  assert.deepEqual(bad, []);
 });

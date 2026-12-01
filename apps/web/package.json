@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
-    "next": "^15.5.27",
+    "next": "^15.5.29",
     "react": "19.1.1",
     "react-dom": "19.1.1"
   },
@@ -19,7 +19,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "8.57.1",
-    "eslint-config-next": "^15.5.27",
+    "eslint-config-next": "^15.5.29",
     "react-test-renderer": "^19.1.1",
     "typescript": "^5.7"
   }

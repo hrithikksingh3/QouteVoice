@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
 import { Brand } from "./Brand";
+import { DEVELOPER } from "@/lib/brand";
 
 const links = [
   ["/dashboard", "Overview", "◫"], ["/quotations", "Quotations", "▤"],
@@ -60,7 +61,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <button disabled={busy} onClick={signOut}>{busy ? "Signing out…" : "Sign out"} <span aria-hidden="true">↗</span></button>
       </div>
     </aside>
-    <div className="workspace-body"><div className="workspace-bar"><span>Workspace <span className="breadcrumb-separator">/</span> {links.find(([href]) => href === path)?.[1] || "Quotation"}</span><span className="workspace-pill">Independent by design <span aria-hidden="true">✦</span></span></div>
+    <div className="workspace-body"><div className="workspace-bar"><span>Workspace <span className="breadcrumb-separator">/</span> {links.find(([href]) => href === path)?.[1] || "Quotation"}</span><span className="credit">Developed by {DEVELOPER.linkedin
+          ? <a href={DEVELOPER.linkedin} target="_blank" rel="noopener noreferrer" title={"Connect with " + DEVELOPER.name + " on LinkedIn"} aria-label={"Developed by " + DEVELOPER.name + " (opens LinkedIn in a new tab)"}>{DEVELOPER.name}</a>
+          : <b>{DEVELOPER.name}</b>}</span></div>
       <main className="main">{error && <div className="error-notice" role="alert">{error}</div>}{children}</main>
     </div>
   </div>;

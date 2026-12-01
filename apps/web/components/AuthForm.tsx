@@ -5,6 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { deriveAuthKey } from "@/lib/kdf";
+import { breachCount } from "@/lib/breach";
+import { PasswordMeter } from "./PasswordMeter";
+import { Turnstile, TURNSTILE_ENABLED } from "./Turnstile";
 import { Brand } from "./Brand";
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
@@ -16,6 +19,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [token, setToken] = useState(""), [resetKey, setResetKey] = useState(0);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,16 +27,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     setError("");
     setBusy(true);
     try {
+      if (TURNSTILE_ENABLED && !token) throw new Error("Please complete the security check below.");
+      if (registering && await breachCount(password) > 0) throw new Error("That password appears in known data breaches. Please choose a different one.");
       // Key stretching happens here, in the browser; the API never receives the password itself.
       const derived = await deriveAuthKey(email, password);
       await api("/auth/" + mode, { method: "POST", body: JSON.stringify({
-        email: email.trim(), password: derived, ...(registering ? { displayName: name.trim() } : {})
+        email: email.trim(), password: derived, ...(token ? { turnstileToken: token } : {}), ...(registering ? { displayName: name.trim() } : {})
       }) });
       // Remove tokens left by versions of the app that used browser storage.
       ["accessToken", "refreshToken", "userEmail"].forEach(key => sessionStorage.removeItem(key));
       router.replace(registering ? "/settings/?welcome=1" : "/dashboard");
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : "We couldn't complete your request. Please try again.");
+      setResetKey(k => k + 1);
     } finally { setBusy(false); }
   }
 
@@ -66,8 +73,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             <span className="password-field"><input required minLength={registering ? 12 : 1} maxLength={128} type={visible ? "text" : "password"} autoComplete={registering ? "new-password" : "current-password"} placeholder={registering ? "Create a strong password" : "Enter your password"} value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
               <button type="button" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? "Hide" : "Show"}</button>
             </span>
-            {registering && <span className="field-hint">Use at least 12 characters. A memorable phrase works well.</span>}
+            {registering && <><PasswordMeter value={password} /><span className="field-hint">Use at least 12 characters. A memorable phrase works well. We check it against known breaches without sending the password anywhere.</span></>}
           </label>
+          <Turnstile onToken={setToken} resetKey={resetKey} />
           <button className="button auth-submit" disabled={busy} type="submit">{busy ? <><span className="spinner" /> {registering ? "Creating your account…" : "Signing in…"}</> : <>{registering ? "Create your account" : "Sign in"} <span aria-hidden="true">→</span></>}</button>
           {!registering && <Link href="/forgot-password">Forgot your password?</Link>}
         </form>

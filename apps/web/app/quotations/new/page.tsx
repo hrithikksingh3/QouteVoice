@@ -32,9 +32,11 @@ export default function NewQuote(){
     let live=true;
     async function load(){
       try{
-        const [c,d,p,profile]=await Promise.all([api<{items:Client[]}>("/clients?pageSize=100"),api<Deliverable[]>("/deliverables"),api<Package[]>("/packages"),api<{currency:string;defaultTerms?:string;defaultPaymentTerms?:string}>("/profile")]);
+        const [c,d,p,profile]=await Promise.all([api<{items:Client[]}>("/clients?pageSize=100"),api<Deliverable[]>("/deliverables"),api<Package[]>("/packages"),api<{currency:string;defaultTerms?:string;defaultPaymentTerms?:string;defaultTaxRate?:number;defaultValidityDays?:number;defaultNotes?:string}>("/profile")]);
         const edit=new URLSearchParams(location.search).get("draft");
-        let next={...initial,currency:profile.currency,paymentTerms:profile.defaultPaymentTerms||"",terms:profile.defaultTerms||""};
+        const preselect=new URLSearchParams(location.search).get("client")||"";
+        let next={...initial,currency:profile.currency,paymentTerms:profile.defaultPaymentTerms||"",terms:profile.defaultTerms||"",taxRate:profile.defaultTaxRate||0,notes:profile.defaultNotes||"",
+          expiryDate:new Date(Date.now()+(profile.defaultValidityDays||30)*864e5).toISOString().slice(0,10),clientId:c.items.some(x=>x.id===preselect)?preselect:""};
         if(edit){
           const detail=await api<{quotation:Draft&{status:string}}>("/quotations/"+encodeURIComponent(edit));
           if(detail.quotation.status!=="Draft")throw new Error("This quotation is no longer a draft. Duplicate it to make changes.");

@@ -10,6 +10,8 @@ const messages: Record<number, string> = {
 };
 
 export function safeErrorMessage(status: number, path: string, code?: string): string {
+  if (code === "WRONG_PASSWORD") return "That password is not correct.";
+  if (code === "CAPTCHA_REQUIRED" || code === "CAPTCHA_FAILED") return "Please complete the security check and try again.";
   if (code === "EMAIL_IN_USE") return "An account with this email already exists. Sign in instead, or use \u201CForgot your password?\u201D if you have not set a password yet.";
   if (code === "RATE_LIMITED") return messages[429];
   if (status === 401 && path === "/auth/login") return "Email or password is incorrect.";

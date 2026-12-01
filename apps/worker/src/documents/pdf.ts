@@ -215,7 +215,8 @@ export async function buildPdf(model: DocumentModel): Promise<Uint8Array> {
   if (totals.discount !== 0) lines.push(["Discount", "- " + formatMoney(totals.discount, cur), GREEN]);
   if (totals.adjustment !== 0) lines.push(["Adjustment", formatMoney(totals.adjustment, cur), INK]);
   if (totals.tax !== 0) lines.push([`Tax (${Number(quote.taxRate)}%)`, formatMoney(totals.tax, cur), INK]);
-  const words = wrap(amountInWords(totals.total, cur), regular, 9.5, 230);
+  const showWords = profile.showAmountInWords !== false, showSignature = profile.showSignatureLine !== false;
+  const words = showWords ? wrap(amountInWords(totals.total, cur), regular, 9.5, 230) : [];
   ensure(lines.length * 22 + 120 + words.length * 13);
   const sx = W - MX - 250;
   for (const [label, value, color] of lines) {
@@ -223,29 +224,45 @@ export async function buildPdf(model: DocumentModel): Promise<Uint8Array> {
   }
   page.drawLine({ start: { x: sx, y: y + 6 }, end: { x: W - MX, y: y + 6 }, thickness: 0.8, color: LINE });
   y -= 14; text("Total", sx, 16, regular, INK); text(formatMoney(totals.total, cur), 0, 17, bold, INK, "r", W - MX);
-  y -= 24; text("Amount payable in words", sx, 8, regular, MUTED);
-  for (const line of words) { y -= 13; text(line, sx, 9.5, regular, INK); }
+  if (showWords) {
+    y -= 24; text("Amount payable in words", sx, 8, regular, MUTED);
+    for (const line of words) { y -= 13; text(line, sx, 9.5, regular, INK); }
+  }
   y -= 18; text("Thank you for considering this quotation.", sx, 8.5, regular, MUTED);
-  y -= 34; page.drawLine({ start: { x: W - MX - 122, y: y + 12 }, end: { x: W - MX, y: y + 12 }, thickness: 0.8, color: LINE });
-  text("Authorised representative", 0, 7.5, regular, MUTED, "r", W - MX);
-  y -= 30;
+  if (showSignature) {
+    y -= 34; page.drawLine({ start: { x: W - MX - 122, y: y + 12 }, end: { x: W - MX, y: y + 12 }, thickness: 0.8, color: LINE });
+    text("Authorised representative", 0, 7.5, regular, MUTED, "r", W - MX);
+    y -= 30;
+  } else y -= 16;
 
-  // ---- Terms (flows across pages) ----
-  const section = (title: string, body: string, size: number) => {
-    ensure(40); text(title, MX, size + 3, bold, brand); y -= 16;
-    for (const line of wrap(body, regular, 8.5, CW)) { ensure(14); text(line, MX, 8.5, regular, MUTED); y -= 13; }
-    y -= 12;
+  // ---- Terms, payment details and notes: always on their own page(s), never split from the financials ----
+  const section = (title: string, body: string) => {
+    ensure(48); text(title, MX, 12, bold, brand); y -= 8;
+    page.drawLine({ start: { x: MX, y }, end: { x: MX + 36, y }, thickness: 1.5, color: brand }); y -= 16;
+    for (const line of wrap(body, regular, 9, CW)) { ensure(16); text(line, MX, 9, regular, MUTED); y -= 14; }
+    y -= 14;
   };
-  section("Terms and Conditions", clean(quote.terms) || "No additional terms were provided.", 9);
-  section("Payment terms", clean(quote.paymentTerms) || "Payment terms will be agreed with the client.", 8);
-  if (quote.notes) section("Additional notes", clean(quote.notes), 8);
+  const termsText = clean(quote.terms), paymentText = clean(quote.paymentTerms), notesText = clean(quote.notes);
+  const instructions = clean(profile.paymentInstructions);
   const contact = clean(profile.website || profile.phone, 180);
-  if (contact) { ensure(20); text(`For any enquiries, contact ${contact}`, MX, 8.5, bold, INK); }
+  if (termsText || paymentText || notesText || instructions) {
+    newPage(true);
+    if (termsText) section("Terms and Conditions", termsText);
+    if (paymentText) section("Payment terms", paymentText);
+    if (instructions) section("Payment details", instructions);
+    if (notesText) section("Additional notes", notesText);
+    if (contact) { ensure(20); text(`For any enquiries, contact ${contact}`, MX, 9, bold, INK); }
+  } else if (contact) {
+    ensure(24); text(`For any enquiries, contact ${contact}`, MX, 9, bold, INK);
+  }
 
   // ---- Footer on every page ----
+  let footerNote = clean(profile.pdfFooterNote, 160);
+  while (footerNote.length > 1 && regular.widthOfTextAtSize(footerNote, 7) > CW) footerNote = footerNote.slice(0, -2) + "-";
   const pages = doc.pages.map(p => new Page(p));
   pages.forEach((p, i) => {
     p.drawLine({ start: { x: MX, y: 40 }, end: { x: W - MX, y: 40 }, thickness: 0.5, color: LINE });
+    if (footerNote) p.drawText(footerNote, { x: MX + (CW - regular.widthOfTextAtSize(footerNote, 7)) / 2, y: 16, size: 7, font: regular, color: MUTED });
     p.drawText(`${business}  |  ${clean(quote.number, 60)}`, { x: MX, y: 28, size: 7, font: regular, color: MUTED });
     const label = `Page ${i + 1} of ${pages.length}`;
     p.drawText(label, { x: W - MX - regular.widthOfTextAtSize(label, 7), y: 28, size: 7, font: regular, color: MUTED });

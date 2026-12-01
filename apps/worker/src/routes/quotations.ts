@@ -3,7 +3,7 @@ import { z } from "zod";
 import { type AppEnv, type Ctx, body, likePattern, pageParams, uuidParam } from "../http";
 import { STATUS_NAMES, auditQuery, camelDeep, compact, insertMany, withStatusName, type Query } from "../db";
 import { conflict, notFound, validation } from "../errors";
-import { calculate, round2, type Totals } from "../money";
+import { calculate, round2, toCents, totalsFromSubtotals, type Totals } from "../money";
 import { quotationSchema, sendSchema, statusSchema, type QuotationInput } from "../schemas";
 import { sha256Hex } from "../security";
 import { fileIdFromUrl } from "../storage";
@@ -39,9 +39,16 @@ function checkDates(r: QuotationInput) {
 }
 
 async function nextNumber(c: Ctx): Promise<string> {
-  const [p] = await c.var.deps.db.query<{ QuotationPrefix: string }>(`SELECT "QuotationPrefix" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
+  const db = c.var.deps.db, year = new Date().getUTCFullYear();
+  const [p] = await db.query<{ QuotationPrefix: string; NumberStyle: string }>(`SELECT "QuotationPrefix","NumberStyle" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
+  const prefix = p?.QuotationPrefix ?? "QV-Q";
+  if (p?.NumberStyle === "sequential") {
+    // Atomic increment: concurrent requests can never receive the same number.
+    const [n] = await db.query<{ n: number }>(`UPDATE "Profiles" SET "NextQuotationNumber"="NextQuotationNumber"+1 WHERE "UserId"=$1 RETURNING "NextQuotationNumber"-1 AS n`, [c.var.userId]);
+    return `${prefix}-${year}-${String(n?.n ?? 1).padStart(4, "0")}`;
+  }
   // Random suffix avoids count+1 collisions under concurrent creation.
-  return `${p?.QuotationPrefix ?? "QV-Q"}-${new Date().getUTCFullYear()}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+  return `${prefix}-${year}-${crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
 }
 
 function lineQueries(id: string, items: QuotationInput["items"], packages: QuotationInput["packages"]): Query[] {
@@ -63,6 +70,10 @@ async function validateRequest(c: Ctx, r: QuotationInput): Promise<Totals> {
 
 const audit = (c: Ctx, id: string, type: string) => auditQuery(c.var.userId, type, "Quotation", id);
 
+const SORTS: Record<string, string> = {
+  newest: `q."CreatedAt" DESC`, oldest: `q."CreatedAt" ASC`, expiry: `q."ExpiryDate" ASC, q."CreatedAt" DESC`, number: `q."Number" ASC`, client: `cl."Name" ASC, q."CreatedAt" DESC`,
+};
+
 quotations.get("/", async c => {
   const { page, pageSize, offset } = pageParams(c);
   const params: unknown[] = [c.var.userId];
@@ -79,13 +90,26 @@ quotations.get("/", async c => {
     params.push(clientId); where += ` AND q."ClientId"=$${params.length}::uuid`;
   }
   const term = c.req.query("query")?.trim();
-  if (term) { params.push(likePattern(term)); where += ` AND (q."Number" ILIKE $${params.length} OR q."CampaignName" ILIKE $${params.length})`; }
+  if (term) {
+    params.push(likePattern(term));
+    where += ` AND (q."Number" ILIKE $${params.length} OR q."CampaignName" ILIKE $${params.length} OR cl."Name" ILIKE $${params.length} OR COALESCE(cl."Company",'') ILIKE $${params.length})`;
+  }
+  const order = SORTS[c.req.query("sort") ?? "newest"] ?? SORTS.newest;
   const [rows, count] = await c.var.deps.db.batch([
-    { text: `SELECT to_jsonb(x) AS doc FROM (SELECT q."Id", q."Number", q."CampaignName", q."Status", q."IssueDate", q."ExpiryDate", cl."Name" AS "Client"
-             FROM "Quotations" q JOIN "Clients" cl ON cl."Id"=q."ClientId" WHERE ${where} ORDER BY q."CreatedAt" DESC LIMIT ${pageSize} OFFSET ${offset}) x`, params },
-    { text: `SELECT count(*)::int AS n FROM "Quotations" q WHERE ${where}`, params },
+    { text: `SELECT to_jsonb(x) AS doc FROM (SELECT q."Id", q."Number", q."CampaignName", q."Status", q."IssueDate", q."ExpiryDate", q."Currency", cl."Name" AS "Client", cl."Company" AS "Company",
+               q."DiscountAmount", q."TaxRate", q."AdjustmentAmount",
+               (SELECT COALESCE(SUM(i."Quantity"*i."UnitRate"),0) FROM "QuotationItem" i WHERE i."QuotationId"=q."Id") AS "ItemsSubtotal",
+               (SELECT COALESCE(SUM(p."FinalPrice"),0) FROM "QuotationPackage" p WHERE p."QuotationId"=q."Id") AS "PackagesSubtotal"
+             FROM "Quotations" q JOIN "Clients" cl ON cl."Id"=q."ClientId" WHERE ${where} ORDER BY ${order} LIMIT ${pageSize} OFFSET ${offset}) x`, params },
+    { text: `SELECT count(*)::int AS n FROM "Quotations" q JOIN "Clients" cl ON cl."Id"=q."ClientId" WHERE ${where}`, params },
   ]);
-  return c.json({ items: rows.map(r => withStatusName(camelDeep(r.doc))), total: count[0].n, page, pageSize });
+  const items = rows.map(r => {
+    const q = withStatusName(camelDeep(r.doc));
+    let total = 0;
+    try { total = totalsFromSubtotals(toCents(q.itemsSubtotal), toCents(q.packagesSubtotal), toCents(q.discountAmount), toCents(q.taxRate), toCents(q.adjustmentAmount)).total; } catch { /* legacy row */ }
+    return { id: q.id, number: q.number, campaignName: q.campaignName, status: q.status, issueDate: q.issueDate, expiryDate: q.expiryDate, currency: q.currency, client: q.client, company: q.company, total };
+  });
+  return c.json({ items, total: count[0].n, page, pageSize });
 });
 
 const calcSchema = z.object({

@@ -5,7 +5,7 @@ import { HttpError } from "./errors";
 import { verifyJwt } from "./security";
 import type { ZodType } from "zod";
 
-export type AppEnv = { Bindings: Env; Variables: { deps: Deps; userId: string; requestId: string } };
+export type AppEnv = { Bindings: Env; Variables: { deps: Deps; userId: string; sessionId: string; requestId: string } };
 export type Ctx = Context<AppEnv>;
 
 export const allowedOrigins = (env: Env): string[] =>
@@ -58,6 +58,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!rows.length) throw unauthorized;
   limitUser(claims.sub);
   c.set("userId", claims.sub);
+  c.set("sessionId", claims.sid);
   await next();
 };
 
@@ -82,3 +83,24 @@ export function pageParams(c: Ctx) {
 
 /** Escapes LIKE wildcards so a search term is treated literally. */
 export const likePattern = (term: string) => "%" + term.replace(/[\\%_]/g, m => "\\" + m) + "%";
+
+/**
+ * Optional bot protection (Cloudflare Turnstile, free). Off until TURNSTILE_SECRET is configured,
+ * so the app works out of the box; once on, a challenge token is mandatory on the abuse-prone routes.
+ */
+export async function requireHuman(c: Ctx, token?: string): Promise<void> {
+  const secret = c.env.TURNSTILE_SECRET;
+  if (!secret) return;
+  if (!token) throw new HttpError(400, "CAPTCHA_REQUIRED", "Please complete the security check.");
+  const ip = clientIp(c);
+  let ok = false;
+  try {
+    if (c.var.deps.verifyHuman) ok = await c.var.deps.verifyHuman(token, ip);
+    else {
+      const form = new URLSearchParams({ secret, response: token, remoteip: ip });
+      const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: form, signal: AbortSignal.timeout(8000) });
+      ok = ((await response.json()) as { success?: boolean }).success === true;
+    }
+  } catch { ok = false; } // fail closed: if the check cannot be completed, the request is refused
+  if (!ok) throw new HttpError(400, "CAPTCHA_FAILED", "The security check failed. Please try again.");
+}

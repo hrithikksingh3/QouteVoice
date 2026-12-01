@@ -53,6 +53,9 @@ export async function apiForm<T>(path: string, form: FormData, method = "POST"):
   const response = await request(path, { method, body: form });
   return response.status === 204 ? undefined as T : response.json();
 }
+export async function apiFile(path: string, method = "GET"): Promise<Blob> {
+  return (await request(path, { method })).blob();
+}
 export async function apiBlob(path: string): Promise<Blob> {
   return (await request(path, { method: "POST" })).blob();
 }

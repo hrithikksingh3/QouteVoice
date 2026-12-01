@@ -16,9 +16,10 @@ const currency = z.string().trim().length(3).transform(v => v.toUpperCase()).pip
 
 // `password` is the browser-derived 256-bit key, not the user's password (see security.ts).
 const derivedKey = z.string().regex(DERIVED_KEY);
-export const registerSchema = z.object({ email, password: derivedKey, displayName: text(120) });
-export const loginSchema = z.object({ email, password: derivedKey });
-export const recoverySchema = z.object({ email });
+const turnstileToken = z.string().max(2048).optional();
+export const registerSchema = z.object({ email, password: derivedKey, displayName: text(120), turnstileToken });
+export const loginSchema = z.object({ email, password: derivedKey, turnstileToken });
+export const recoverySchema = z.object({ email, turnstileToken });
 export const resetSchema = z.object({ token: text(4000), password: derivedKey });
 export const verifySchema = z.object({ token: text(4000) });
 
@@ -35,11 +36,25 @@ export const deliverableSchema = z.object({
   notes: optText(4000),
 });
 
+// Optional settings keep `undefined` when omitted, so older clients cannot wipe them by accident.
+const patchText = (max: number) => z.string().trim().max(max).nullish().transform(v => (v === undefined ? undefined : v || null));
+export const NUMBER_STYLES = ["random", "sequential"] as const;
+
 export const profileSchema = z.object({
   name: text(120), businessName: optText(160), phone, website: url, address: optText(1000), taxIdentifier: optText(80),
   currency, timezone: text(80), quotationPrefix: text(20).transform(v => v.toUpperCase()),
   defaultTerms: optText(12000), defaultPaymentTerms: optText(4000), brandColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  // Quotation defaults, document options, e-mail templates and numbering (all optional on update).
+  contactEmail: z.string().trim().max(254).nullish().transform(v => (v === undefined ? undefined : v || null)).pipe(z.email().nullable().optional()),
+  defaultTaxRate: z.coerce.number().min(0).max(100).optional(),
+  defaultValidityDays: z.coerce.number().int().min(1).max(365).optional(),
+  defaultNotes: patchText(4000), paymentInstructions: patchText(4000), pdfFooterNote: patchText(160),
+  showAmountInWords: z.boolean().optional(), showSignatureLine: z.boolean().optional(),
+  emailSubjectTemplate: patchText(150), emailMessageTemplate: patchText(4000),
+  numberStyle: z.enum(NUMBER_STYLES).optional(),
 });
+export const changePasswordSchema = z.object({ currentPassword: derivedKey, newPassword: derivedKey });
+export const deleteAccountSchema = z.object({ password: derivedKey, confirm: z.literal("DELETE") });
 
 export const packageSchema = z.object({
   name: text(160), description: optText(4000), customPrice: num(0, 1_000_000_000).nullish().transform(v => v ?? null),

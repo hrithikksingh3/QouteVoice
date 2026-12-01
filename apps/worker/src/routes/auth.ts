@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { type AppEnv, type Ctx, body, clientIp, jwtSettings, rateLimit, requireAuth } from "../http";
+import { type AppEnv, type Ctx, body, clientIp, jwtSettings, rateLimit, requireHuman } from "../http";
 import { HttpError } from "../errors";
 import { auditQuery, type Query } from "../db";
 import { hashPassword, randomToken, sha256Hex, signJwt, verifyJwt, verifyPassword } from "../security";
@@ -39,6 +39,7 @@ const normalizeEmail = (email: string) => email.trim().toLowerCase();
 auth.post("/register", async c => {
   await rateLimit(c, `auth:ip:${clientIp(c)}`, 100);
   const input = await body(c, registerSchema);
+  await requireHuman(c, input.turnstileToken);
   const email = normalizeEmail(input.email);
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 10);
   const db = c.var.deps.db;
@@ -71,6 +72,7 @@ const DUMMY_HASH = "v2$AAAAAAAAAAAAAAAAAAAAAA$0000000000000000000000000000000000
 auth.post("/login", async c => {
   await rateLimit(c, `auth:ip:${clientIp(c)}`, 100);
   const input = await body(c, loginSchema);
+  await requireHuman(c, input.turnstileToken);
   const email = normalizeEmail(input.email);
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 10);
   const db = c.var.deps.db;
@@ -124,7 +126,7 @@ auth.post("/logout", async c => {
   return c.body(null, 204);
 });
 
-auth.get("/me", requireAuth, async c => {
+auth.get("/me", async c => {
   const [me] = await c.var.deps.db.query(
     `SELECT "Id" AS id, "DisplayName" AS "displayName", "Email" AS email, "EmailVerified" AS "emailVerified" FROM "Users" WHERE "Id"=$1`, [c.var.userId]);
   if (!me) throw new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
@@ -158,6 +160,7 @@ async function readTicket(c: Ctx, token: string, purpose: string) {
 auth.post("/forgot-password", async c => {
   await rateLimit(c, `auth:ip:${clientIp(c)}`, 100);
   const input = await body(c, recoverySchema);
+  await requireHuman(c, input.turnstileToken);
   const email = normalizeEmail(input.email);
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 5);
   const [user] = await c.var.deps.db.query<{ Id: string; Email: string; PasswordHash: string }>(
@@ -179,7 +182,7 @@ auth.post("/reset-password", async c => {
   return c.json({ success: true });
 });
 
-auth.post("/request-verification", requireAuth, async c => {
+auth.post("/request-verification", async c => {
   await rateLimit(c, `verify:${c.var.userId}`, 3);
   const [user] = await c.var.deps.db.query<{ Id: string; Email: string; PasswordHash: string; EmailVerified: boolean }>(
     `SELECT "Id","Email","PasswordHash","EmailVerified" FROM "Users" WHERE "Id"=$1`, [c.var.userId]);

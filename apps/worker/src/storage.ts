@@ -6,6 +6,8 @@ export interface StoredFile { url: string; id: string }
 export interface FileStorage {
   storeImage(bytes: Uint8Array, contentType: string, ownerId: string): Promise<StoredFile>;
   read(id: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
+  /** Removes every file a user uploaded (account deletion). */
+  deleteByOwner(ownerId: string): Promise<void>;
 }
 
 export const MAX_IMAGE_BYTES = 1024 * 1024;
@@ -41,6 +43,16 @@ export class KvFileStorage implements FileStorage {
     const id = crypto.randomUUID().replace(/-/g, "");
     await this.kv.put(id, bytes, { metadata: { contentType: type, ownerId } });
     return { id, url: `/api/v1/files/${id}` };
+  }
+
+  async deleteByOwner(ownerId: string): Promise<void> {
+    if (!this.kv) return;
+    let cursor: string | undefined;
+    do {
+      const page = await this.kv.list<{ ownerId?: string }>({ cursor, limit: 1000 });
+      await Promise.all(page.keys.filter(k => k.metadata?.ownerId === ownerId).map(k => this.kv!.delete(k.name)));
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
   }
 
   async read(id: string) {

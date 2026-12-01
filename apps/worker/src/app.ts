@@ -3,18 +3,28 @@ import { cors } from "hono/cors";
 import { type AppEnv, allowedOrigins, requireAuth } from "./http";
 import { HttpError } from "./errors";
 import { neonDb } from "./db";
+import { ensureSchema } from "./schema";
 import { KvFileStorage } from "./storage";
 import { ResendEmailService } from "./email";
 import { auth } from "./routes/auth";
 import { catalog } from "./routes/catalog";
 import { quotations } from "./routes/quotations";
 import { dashboard } from "./routes/dashboard";
+import { account } from "./routes/account";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const PROTECTED = ["profile", "clients", "deliverables", "packages", "social-platforms", "social-profiles", "dashboard", "quotations"];
+/**
+ * Deny by default: every /api/v1 route requires a session EXCEPT these. A new route that is
+ * forgotten here is protected, not exposed (tests enumerate all routes to prove it).
+ */
+export const PUBLIC_ROUTES = [
+  /^\/api\/v1\/auth\/(register|login|refresh|logout|forgot-password|reset-password|verify-email)$/,
+  /^\/api\/v1\/files\/[0-9a-f]{32}$/,
+  /^\/api\/v1\/health$/,
+];
 
 export function createApp() {
-  const app = new Hono<AppEnv>();
+  const app = new Hono<AppEnv>({ strict: false }); // tolerate trailing slashes (/clients/?page=1)
 
   app.use("*", async (c, next) => {
     c.set("requestId", c.req.header("cf-ray") ?? crypto.randomUUID());
@@ -26,11 +36,15 @@ export function createApp() {
       db: c.env.__deps?.db ?? neonDb(c.env.DATABASE_URL),
       files: c.env.__deps?.files ?? new KvFileStorage(c.env.FILES),
       email: c.env.__deps?.email ?? new ResendEmailService(c.env),
+      verifyHuman: c.env.__deps?.verifyHuman,
     });
+    if (c.req.path !== "/health/live") await ensureSchema(c.var.deps.db, c.env.__deps?.db ?? c.env.DATABASE_URL);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("X-Frame-Options", "DENY");
     c.header("Referrer-Policy", "strict-origin-when-cross-origin");
     c.header("Cross-Origin-Resource-Policy", "same-site");
+    c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     c.header("Cache-Control", "no-store");
     c.header("X-Request-Id", c.var.requestId);
@@ -54,10 +68,7 @@ export function createApp() {
     await next();
   });
 
-  for (const prefix of PROTECTED) {
-    app.use(`/api/v1/${prefix}`, requireAuth);
-    app.use(`/api/v1/${prefix}/*`, requireAuth);
-  }
+  app.use("/api/v1/*", (c, next) => (PUBLIC_ROUTES.some(r => r.test(c.req.path.replace(/\/$/, ""))) ? next() : requireAuth(c, next)));
 
   app.get("/health/live", c => c.json({ status: "ok" }));
   app.get("/health/ready", async c => {
@@ -72,6 +83,7 @@ export function createApp() {
 
   app.route("/api/v1/auth", auth);
   app.route("/api/v1/dashboard", dashboard);
+  app.route("/api/v1/account", account);
   app.route("/api/v1/quotations", quotations);
   app.route("/api/v1", catalog);
 

@@ -62,3 +62,36 @@ describe("PDF writer", () => {
     expect(new TextDecoder("latin1").decode(noLogo)).not.toContain("/Subtype /Image");
   });
 });
+
+describe("PDF layout: terms on their own page", () => {
+  const base = { number: "Q-1", campaignName: "C", issueDate: "2026-01-01", expiryDate: "2026-02-01", currency: "INR", taxRate: 0, items: [{ platform: "X", name: "N", quantity: 1, unitRate: 10 }], packages: [], client: { name: "Cl" } };
+  const totals = calculate(base.items, [], 0, 0, 0);
+  const pageTexts = (bytes: Uint8Array) => [...new TextDecoder("latin1").decode(bytes).matchAll(/stream\n([\s\S]*?)\nendstream/g)].map(m => m[1]);
+
+  it("keeps the financial summary on page 1 and starts terms, payment terms and notes together on page 2", async () => {
+    const quote = { ...base, terms: "Terms body", paymentTerms: "Payment body", notes: "Notes body" };
+    const bytes = await buildPdf({ quote, profile: { name: "P" }, totals });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
+    const [first, second] = pageTexts(bytes);
+    expect(first).toContain("Sub total");
+    expect(first).not.toMatch(/Terms and Conditions|Payment terms|Additional notes/);
+    for (const heading of ["Terms and Conditions", "Payment terms", "Additional notes", "Terms body", "Payment body", "Notes body"]) expect(second).toContain(heading);
+  });
+
+  it("does not add an empty page when there are no terms, payment terms, notes or payment details", async () => {
+    const bytes = await buildPdf({ quote: base, profile: { name: "P", website: "https://x.example" }, totals });
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
+    expect(pageTexts(bytes)[0]).toContain("For any enquiries");
+  });
+
+  it("honours the profile's PDF options", async () => {
+    const profile = { name: "P", showAmountInWords: false, showSignatureLine: false, pdfFooterNote: "Thanks for your trust", paymentInstructions: "Bank: HDFC 1234" };
+    const bytes = await buildPdf({ quote: base, profile, totals });
+    const [first, second] = pageTexts(bytes);
+    expect(first).not.toContain("Amount payable in words");
+    expect(first).not.toContain("Authorised representative");
+    expect(first).toContain("Thanks for your trust");
+    expect(second).toContain("Payment details");
+    expect(second).toContain("Bank: HDFC 1234");
+  });
+});

@@ -6,15 +6,14 @@
  *   npm run dev:local --workspace=@quotevoice/worker      (http://localhost:8787)
  */
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { createApp } from "../src/app";
+import { ensureSchema } from "../src/schema";
 import type { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { KvFileStorage } from "../src/storage";
 
 const pg = new PGlite();
-for (const file of ["0001_schema.sql", "0002_column_defaults.sql"]) await pg.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
 const db: Db = {
   query: async (text, params = []) => (await pg.query(text, params)).rows as any[],
   batch: async queries => pg.transaction(async tx => {
@@ -23,6 +22,7 @@ const db: Db = {
     return out;
   }),
 };
+await ensureSchema(db, db);
 const store = new Map<string, { value: ArrayBuffer; metadata: unknown }>();
 const kv = {
   put: async (key: string, value: Uint8Array | ArrayBuffer, opts?: { metadata?: unknown }) => {
@@ -30,6 +30,8 @@ const kv = {
     store.set(key, { value: view.slice().buffer, metadata: opts?.metadata });
   },
   getWithMetadata: async (key: string) => { const e = store.get(key); return { value: e?.value ?? null, metadata: e?.metadata ?? null }; },
+  list: async () => ({ keys: [...store].map(([name, e]) => ({ name, metadata: e.metadata })), list_complete: true }),
+  delete: async (key: string) => { store.delete(key); },
 } as unknown as KVNamespace;
 
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:3000";

@@ -1,6 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
-import { readFileSync } from "node:fs";
 import { createApp } from "../src/app";
+import { ensureSchema } from "../src/schema";
 import type { Db } from "../src/db";
 import type { Env } from "../src/env";
 import type { Attachment, EmailService } from "../src/email";
@@ -20,9 +20,7 @@ export async function deriveAuthKey(email: string, password: string, iterations 
 
 export async function pgliteDb(): Promise<Db> {
   const pg = new PGlite();
-  const schema = readFileSync(new URL("../migrations/0001_schema.sql", import.meta.url), "utf8");
-  await pg.exec(schema);
-  return {
+  const db: Db = {
     query: async (text, params = []) => (await pg.query(text, params)).rows as any[],
     batch: async queries => pg.transaction(async tx => {
       const out: Record<string, unknown>[][] = [];
@@ -30,6 +28,8 @@ export async function pgliteDb(): Promise<Db> {
       return out;
     }),
   };
+  await ensureSchema(db, db); // the same migration path the Worker uses in production
+  return db;
 }
 
 export interface SentEmail { to: string; subject: string; text: string; attachments: Attachment[]; key: string }
@@ -55,16 +55,19 @@ export function fakeKv(): KVNamespace {
       store.set(key, { value: view.slice().buffer, metadata: opts?.metadata });
     },
     getWithMetadata: async (key: string) => { const e = store.get(key); return { value: e?.value ?? null, metadata: e?.metadata ?? null }; },
+    list: async () => ({ keys: [...store].map(([name, e]) => ({ name, metadata: e.metadata })), list_complete: true }),
+    delete: async (key: string) => { store.delete(key); },
   } as unknown as KVNamespace;
 }
 
-export async function setup(options: { failEmail?: boolean } = {}) {
+export async function setup(options: { failEmail?: boolean; turnstile?: boolean } = {}) {
   const db = await pgliteDb();
   const email = fakeEmail({ fail: options.failEmail });
   const files: FileStorage = new KvFileStorage(fakeKv());
   const env: Env = {
     DATABASE_URL: "unused", JWT_KEY: "test-key-".repeat(8), ALLOWED_ORIGINS: ORIGIN, WEB_ORIGIN: ORIGIN,
-    __deps: { db, files, email: email.service },
+    __deps: { db, files, email: email.service, ...(options.turnstile ? { verifyHuman: async (token: string) => token === "good-token" } : {}) },
+    ...(options.turnstile ? { TURNSTILE_SECRET: "test-secret" } : {}),
   };
   const app = createApp();
 

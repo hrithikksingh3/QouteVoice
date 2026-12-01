@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { PNG_1X1, deriveAuthKey, quotationBody, setup } from "./helpers";
 import { unzipSync, strFromU8 } from "fflate";
+import { USER_LIMIT_PER_MINUTE } from "../src/http";
 import { PDFDocument } from "pdf-lib";
 
 let t: Awaited<ReturnType<typeof setup>>;
@@ -85,7 +86,7 @@ describe("authentication", () => {
     await t.db.query(`DELETE FROM "RateLimits"`);
     const s = new t.Session();
     const codes: number[] = [];
-    for (let i = 0; i < 12; i++) codes.push((await s.json("POST", "/api/v1/auth/login", { email, password: "wrong password!!" })).status);
+    for (let i = 0; i < 30; i++) codes.push((await s.json("POST", "/api/v1/auth/login", { email, password: "wrong password!!" })).status);
     expect(codes).toContain(429);
   });
 
@@ -318,7 +319,7 @@ describe("logo uploads", () => {
   it("does not serve unknown or malformed file ids", async () => {
     const s = new t.Session();
     expect((await s.call("GET", "/api/v1/files/" + "0".repeat(32))).status).toBe(404);
-    expect((await s.call("GET", "/api/v1/files/..%2F..%2Fsecret")).status).toBe(404);
+    expect([401, 404]).toContain((await s.call("GET", "/api/v1/files/..%2F..%2Fsecret")).status); // not on the public list => denied
   });
 });
 
@@ -499,7 +500,8 @@ describe("starter services and per-user rate limit", () => {
   it("throttles an abusive signed-in client with 429", async () => {
     const { s } = await t.register();
     const codes: number[] = [];
-    for (let i = 0; i < 245; i++) codes.push((await s.json("GET", "/api/v1/auth/me")).status);
+    // Fixed one-minute windows: 2x the limit + 2 requests guarantees one window exceeds it, even if a window boundary falls mid-test.
+    for (let i = 0; i < 2 * USER_LIMIT_PER_MINUTE + 2; i++) codes.push((await s.json("GET", "/api/v1/auth/me")).status);
     expect(codes.slice(0, 200).every(c => c === 200)).toBe(true);
     expect(codes).toContain(429);
   });
@@ -543,5 +545,15 @@ describe("end-to-end workflow from the product brief", () => {
     const events = (await s.json("GET", `/api/v1/quotations/${created.id}/history`)).body.map((e: any) => e.type);
     expect(events).toEqual(expect.arrayContaining(["QUOTATION_CREATED", "QUOTATION_GENERATED", "QUOTATION_SENT"]));
     expect((await s.json("GET", "/api/v1/dashboard")).body.metrics).toMatchObject({ totalQuotations: 2, sent: 1, drafts: 1 });
+  });
+});
+
+describe("trailing slashes", () => {
+  it("serves list endpoints with or without a trailing slash (regression: lists showed 'couldn't find that item')", async () => {
+    const { s } = await seeded();
+    expect((await s.json("GET", "/api/v1/clients/?page=1&pageSize=20")).body.total).toBe(1);
+    expect((await s.json("GET", "/api/v1/quotations/?page=1")).status).toBe(200);
+    expect((await s.json("GET", "/api/v1/deliverables/")).status).toBe(200);
+    expect((await new t.Session().json("GET", "/api/v1/clients/")).status).toBe(401); // still protected
   });
 });

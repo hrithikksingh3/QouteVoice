@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "predeploy": "node ../../scripts/embed-migrations.mjs",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "predev:local": "node ../../scripts/embed-migrations.mjs",
     "dev:local": "tsx dev/local-server.ts",
+    "pretest": "node ../../scripts/embed-migrations.mjs",
     "test": "vitest run",
     "db:migrate": "node ../../scripts/migrate.mjs"
   },

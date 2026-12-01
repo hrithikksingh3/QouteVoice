@@ -20,6 +20,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
   RESEND_REPLY_TO?: string;
+  /** Cloudflare Turnstile secret key. When set, register / login / forgot-password require a valid challenge token. */
+  TURNSTILE_SECRET?: string;
   /** Workers KV namespace holding uploaded logos. */
   FILES?: KVNamespace;
   /** Test seam: replaces infrastructure dependencies. */
@@ -30,4 +32,6 @@ export interface Deps {
   db: Db;
   files: FileStorage;
   email: EmailService;
+  /** Test seam / override for the Turnstile verification call. */
+  verifyHuman?: (token: string, ip: string) => Promise<boolean>;
 }

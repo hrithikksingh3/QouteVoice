@@ -28,12 +28,23 @@ catalog.get("/profile", async c => {
   return c.json(profile);
 });
 
+const PROFILE_OPTIONAL: Record<string, string> = {
+  contactEmail: "ContactEmail", defaultTaxRate: "DefaultTaxRate", defaultValidityDays: "DefaultValidityDays", defaultNotes: "DefaultNotes",
+  paymentInstructions: "PaymentInstructions", pdfFooterNote: "PdfFooterNote", showAmountInWords: "ShowAmountInWords",
+  showSignatureLine: "ShowSignatureLine", emailSubjectTemplate: "EmailSubjectTemplate", emailMessageTemplate: "EmailMessageTemplate", numberStyle: "NumberStyle",
+};
+
 catalog.put("/profile", async c => {
   const r = await body(c, profileSchema), id = c.var.userId;
+  const params: unknown[] = [id, r.name, r.businessName, r.phone, r.website, r.address, r.taxIdentifier, r.currency, r.timezone, r.quotationPrefix, r.defaultTerms, r.defaultPaymentTerms, r.brandColor];
+  let extra = "";
+  for (const [key, column] of Object.entries(PROFILE_OPTIONAL)) {
+    const value = (r as Record<string, unknown>)[key];
+    if (value !== undefined) { params.push(value); extra += `,"${column}"=$${params.length}`; }
+  }
   const [, rows] = await c.var.deps.db.batch([
     { text: `UPDATE "Profiles" SET "Name"=$2,"BusinessName"=$3,"Phone"=$4,"Website"=$5,"Address"=$6,"TaxIdentifier"=$7,"Currency"=$8,
-             "Timezone"=$9,"QuotationPrefix"=$10,"DefaultTerms"=$11,"DefaultPaymentTerms"=$12,"BrandColor"=$13,"UpdatedAt"=now() WHERE "UserId"=$1`,
-      params: [id, r.name, r.businessName, r.phone, r.website, r.address, r.taxIdentifier, r.currency, r.timezone, r.quotationPrefix, r.defaultTerms, r.defaultPaymentTerms, r.brandColor] },
+             "Timezone"=$9,"QuotationPrefix"=$10,"DefaultTerms"=$11,"DefaultPaymentTerms"=$12,"BrandColor"=$13${extra},"UpdatedAt"=now() WHERE "UserId"=$1`, params },
     { text: PROFILE, params: [id] },
     auditQuery(id, "PROFILE_UPDATED", "CreatorProfile"),
   ]);
@@ -59,10 +70,12 @@ const getClient = async (c: Ctx, id: string) =>
 catalog.get("/clients", async c => {
   const { page, pageSize, offset } = pageParams(c);
   const term = c.req.query("query")?.trim();
-  const where = `${CLIENT_OWNED}` + (term ? ` AND ("Name" ILIKE $2 OR COALESCE("Company",'') ILIKE $2)` : "");
+  const where = `${CLIENT_OWNED}` + (term ? ` AND ("Name" ILIKE $2 OR COALESCE("Company",'') ILIKE $2 OR COALESCE("Email",'') ILIKE $2)` : "");
   const base = term ? [c.var.userId, likePattern(term)] : [c.var.userId];
+  const order = ({ name: `c."Name"`, newest: `c."CreatedAt" DESC`, oldest: `c."CreatedAt"`, company: `COALESCE(c."Company", c."Name")` } as Record<string, string>)[c.req.query("sort") ?? "name"] ?? `c."Name"`;
   const [rows, count] = await c.var.deps.db.batch([
-    { text: `SELECT to_jsonb(c.*) AS doc FROM "Clients" c WHERE ${where} ORDER BY "Name" LIMIT ${pageSize} OFFSET ${offset}`, params: base },
+    { text: `SELECT to_jsonb(x) AS doc FROM (SELECT c.*, (SELECT count(*)::int FROM "Quotations" q WHERE q."ClientId"=c."Id" AND q."DeletedAt" IS NULL) AS "QuotationCount"
+             FROM "Clients" c WHERE ${where} ORDER BY ${order} LIMIT ${pageSize} OFFSET ${offset}) x`, params: base },
     { text: `SELECT count(*)::int AS n FROM "Clients" WHERE ${where}`, params: base },
   ]);
   return c.json({ items: doc(rows), total: count[0].n, page, pageSize });

@@ -5,6 +5,8 @@ import {Suspense,useCallback,useEffect,useRef,useState} from "react";
 import {Shell} from "@/components/Shell";
 import {api,apiBlob,money} from "@/lib/api";
 import {useToast} from "@/components/ToastProvider";
+import {DEFAULT_EMAIL_MESSAGE,DEFAULT_EMAIL_SUBJECT,type Profile} from "@/lib/profile";
+import {fillTemplate} from "@/lib/template";
 type Quote={id:string;number:string;campaignName:string;currency:string;status:string;issueDate:string;expiryDate:string;paymentTerms?:string;terms?:string;notes?:string;client?:{name:string;company?:string;email?:string};items:{id:string;platform:string;name:string;quantity:number;unitRate:number}[];packages:{id:string;name:string;finalPrice:number}[]};
 type Detail={quotation:Quote;totals:{subtotal:number;discount:number;adjustment:number;tax:number;total:number}};
 type Event={type:string;createdAt:string};
@@ -19,7 +21,10 @@ function QuoteDetail(){
     const [detail,history]=await Promise.all([api<Detail>("/quotations/"+id),api<Event[]>("/quotations/"+id+"/history")]);
     setData(detail);setEvents(history);return detail;
   },[id]);
-  useEffect(()=>{load().then(d=>{setRecipient(d.quotation.client?.email||"");setSubject("Quotation "+d.quotation.number);setMessage("Hello,\n\nPlease find attached our quotation for "+d.quotation.campaignName+".\n\nThank you.")}).catch(e=>setError(e.message))},[load]);
+  useEffect(()=>{Promise.all([load(),api<Profile>("/profile").catch(()=>undefined)]).then(([d,profile])=>{
+    const business=profile?.businessName||profile?.name||"";
+    const vars={number:d.quotation.number,client:d.quotation.client?.name||d.quotation.client?.company||"there",campaign:d.quotation.campaignName,total:money(d.totals.total,d.quotation.currency),validUntil:d.quotation.expiryDate,business};
+    setRecipient(d.quotation.client?.email||"");setSubject(fillTemplate(profile?.emailSubjectTemplate||DEFAULT_EMAIL_SUBJECT,vars));setMessage(fillTemplate(profile?.emailMessageTemplate||DEFAULT_EMAIL_MESSAGE,vars))}).catch(e=>setError(e.message))},[load]);
   async function action(name:string,perform:()=>Promise<void>){if(busy)return;setBusy(name);setError("");setNotice("");try{await perform()}catch(e){const message=e instanceof Error?e.message:"The request could not be completed.";setError(message);toast(message,"error")}finally{setBusy("")}}
   async function download(format:"pdf"|"xlsx"){
     await action(format,async()=>{
