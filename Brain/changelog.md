@@ -54,3 +54,6 @@ API ported from ASP.NET Core to a Cloudflare Worker (Hono, Neon, KV, Resend); fr
 ## 2026-12-01 (later) — App icon and installable app (PWA)
 - `Quotevoice.png` (repo root, the original artwork) was cut into `apps/web/public/`: `favicon.ico`, `apple-touch-icon.png`, `icons/icon-192|512.png` and `icons/maskable-192|512.png` (logo on a solid purple field so Android's circular/squircle masks never crop it).
 - `public/manifest.webmanifest` (name, `start_url` `/dashboard/`, standalone display, theme colour, shortcuts) plus `metadata`/`viewport` in `app/layout.tsx` make browsers offer "Install app" with the logo. The sidebar/auth logo (`components/Brand.tsx`) now uses the same image.
+
+## 2026-12-01 (later) — Responsive redesign
+- New `apps/web/app/responsive.css` (loaded last). Mobile (<=760px): sticky top bar + app-style bottom tab bar (Home, Quotes, centred "+" button, Clients, More sheet for Packages/Settings/Admin/Sign out); tables become cards using `data-label` on cells; dialogs become bottom sheets; filter chips/tabs scroll sideways; inputs are 16px so iOS never zooms. Tablet (761–1099px): slim icon rail sidebar and two-column forms. Sidebar icons are now SVGs (`ICONS` in `components/Shell.tsx`).

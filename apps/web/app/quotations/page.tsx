@@ -124,13 +124,13 @@ export default function Quotations() {
           <div className="table-wrap"><table className="table data-table">
             <thead><tr><th style={{ width: 34 }}><input type="checkbox" className="check" aria-label="Select all on this page" checked={selected.length === data.items.length} onChange={e => setSelected(e.target.checked ? data.items.map(i => i.id) : [])} /></th><th>Quotation</th><th>Client</th><th>Status</th><th className="num">Amount</th><th>Valid until</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{data.items.map(q => { const hint = expiryHint(q); return <tr key={q.id}>
-              <td><input type="checkbox" className="check" aria-label={"Select " + q.number} checked={selected.includes(q.id)} onChange={e => setSelected(s => e.target.checked ? [...s, q.id] : s.filter(i => i !== q.id))} /></td>
-              <td><Link className="row-link" href={"/quotations/view/?id=" + q.id}><b>{q.campaignName}</b></Link><br /><span className="muted mono">{q.number}</span></td>
-              <td>{q.company || q.client}{q.company && <><br /><span className="muted">{q.client}</span></>}</td>
-              <td><StatusBadge status={q.status} /></td>
-              <td className="num"><b>{money(q.total, q.currency)}</b></td>
-              <td>{q.expiryDate}{hint.text && <><br /><span className={"hint " + hint.tone}>{hint.text}</span></>}</td>
-              <td><div className="inline-actions">
+              <td className="cell-select"><input type="checkbox" className="check" aria-label={"Select " + q.number} checked={selected.includes(q.id)} onChange={e => setSelected(s => e.target.checked ? [...s, q.id] : s.filter(i => i !== q.id))} /></td>
+              <td className="cell-main"><Link className="row-link" href={"/quotations/view/?id=" + q.id}><b>{q.campaignName}</b></Link><br /><span className="muted mono">{q.number}</span></td>
+              <td data-label="Client"><span className="cell-val">{q.company || q.client}{q.company && <><br /><span className="muted">{q.client}</span></>}</span></td>
+              <td data-label="Status"><StatusBadge status={q.status} /></td>
+              <td className="num" data-label="Amount"><b>{money(q.total, q.currency)}</b></td>
+              <td data-label="Valid until"><span className="cell-val">{q.expiryDate}{hint.text && <><br /><span className={"hint " + hint.tone}>{hint.text}</span></>}</span></td>
+              <td className="cell-actions"><div className="inline-actions">
                 <Link className="button secondary small" href={"/quotations/view/?id=" + q.id}>Open</Link>
                 {q.status === "Draft" && <Link className="button secondary small" href={"/quotations/new/?draft=" + q.id}>Edit</Link>}
                 <button className="button secondary small" disabled={busy === q.id} onClick={() => duplicate(q)}>{busy === q.id ? "…" : "Duplicate"}</button>

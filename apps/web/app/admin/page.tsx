@@ -73,17 +73,17 @@ export default function Admin() {
           <div className="form-actions"><button className="button">Create invitation code</button></div>
         </form>
         {invites.length > 0 && <div className="table-wrap"><table className="table data-table"><thead><tr><th>Label</th><th>Used</th><th>Expires</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{invites.map(i => <tr key={i.id}><td>{i.label || <span className="muted">No label</span>}</td><td>{i.uses}/{i.maxUses}{i.used && <span className="hint"> · used up</span>}</td><td>{i.expired ? <span className="hint late">Expired</span> : day(i.expiresAt)}</td>
-            <td><button className="button secondary small danger" onClick={() => run(() => api("/admin/invites/" + i.id, { method: "DELETE" }))}>Revoke</button></td></tr>)}</tbody></table></div>}
+          <tbody>{invites.map(i => <tr key={i.id}><td className="cell-main">{i.label || <span className="muted">No label</span>}</td><td data-label="Used">{i.uses}/{i.maxUses}{i.used && <span className="hint"> · used up</span>}</td><td data-label="Expires">{i.expired ? <span className="hint late">Expired</span> : day(i.expiresAt)}</td>
+            <td className="cell-actions"><button className="button secondary small danger" onClick={() => run(() => api("/admin/invites/" + i.id, { method: "DELETE" }))}>Revoke</button></td></tr>)}</tbody></table></div>}
       </section>
 
       <section className="card list-card"><h2>Users ({users.total})</h2>
         <div className="list-toolbar"><SearchBar label="Search users" placeholder="Search by email or name" value={input} onChange={setInput} onSubmit={() => setQuery(input.trim())} onClear={() => { setInput(""); setQuery(""); }} />
           <label className="sort-field">Show<select value={filter} onChange={e => setFilter(e.target.value)}><option value="">All users</option><option value="unverified">Unverified</option><option value="disabled">Disabled</option></select></label></div>
         <div className="table-wrap"><table className="table data-table"><thead><tr><th>User</th><th>Joined</th><th>Last login</th><th className="num">Clients / quotes</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{users.items.map(u => <tr key={u.id}><td><b>{u.displayName}</b>{u.isAdmin && <span className="badge"> admin</span>}<br /><span className="muted">{u.email}</span> {!u.emailVerified && <span className="hint warn">unverified</span>}{u.disabledAt && <span className="hint late"> disabled</span>}</td>
-            <td>{day(u.createdAt)}</td><td>{day(u.lastLoginAt)}</td><td className="num">{u.clients} / {u.quotations}</td>
-            <td>{!u.isAdmin && <div className="inline-actions">
+          <tbody>{users.items.map(u => <tr key={u.id}><td className="cell-main"><b>{u.displayName}</b>{u.isAdmin && <span className="badge"> admin</span>}<br /><span className="muted">{u.email}</span> {!u.emailVerified && <span className="hint warn">unverified</span>}{u.disabledAt && <span className="hint late"> disabled</span>}</td>
+            <td data-label="Joined">{day(u.createdAt)}</td><td data-label="Last login">{day(u.lastLoginAt)}</td><td className="num" data-label="Clients / quotes">{u.clients} / {u.quotations}</td>
+            <td className="cell-actions">{!u.isAdmin && <div className="inline-actions">
               {u.disabledAt ? <button className="button secondary small" onClick={() => run(() => api("/admin/users/" + u.id + "/enable", { method: "POST" }))}>Enable</button>
                 : <button className="button secondary small" onClick={() => run(() => api("/admin/users/" + u.id + "/disable", { method: "POST" }))}>Disable</button>}
               <button className="button secondary small danger" onClick={() => remove(u)}>Delete</button></div>}</td></tr>)}</tbody></table></div>

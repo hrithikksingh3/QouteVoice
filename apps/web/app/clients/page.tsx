@@ -73,10 +73,10 @@ export default function Clients() {
           <div className="table-wrap"><table className="table data-table">
             <thead><tr><th>Client</th><th>Contact</th><th className="num">Quotations</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{clients.map(c => <tr key={c.id}>
-              <td><b>{c.company || c.name}</b>{c.company && <><br /><span className="muted">{c.name}</span></>}</td>
-              <td>{c.email || <span className="muted">No email added</span>}{c.phone && <><br /><span className="muted">{c.phone}</span></>}</td>
-              <td className="num">{c.quotationCount ? <Link href={"/quotations/?clientId=" + c.id}>{c.quotationCount} →</Link> : <span className="muted">0</span>}</td>
-              <td><div className="inline-actions">
+              <td className="cell-main"><b>{c.company || c.name}</b>{c.company && <><br /><span className="muted">{c.name}</span></>}</td>
+              <td data-label="Contact"><span className="cell-val">{c.email || <span className="muted">No email added</span>}{c.phone && <><br /><span className="muted">{c.phone}</span></>}</span></td>
+              <td className="num" data-label="Quotations">{c.quotationCount ? <Link href={"/quotations/?clientId=" + c.id}>{c.quotationCount} →</Link> : <span className="muted">0</span>}</td>
+              <td className="cell-actions"><div className="inline-actions">
                 <button className="button secondary small" onClick={() => setEditor(c)}>Edit</button>
                 <Link className="button secondary small" href={"/quotations/new/?client=" + c.id}>New quotation</Link>
                 <button className="button secondary small danger" disabled={!!busy} onClick={() => remove(c)}>{busy === c.id ? "Deleting…" : "Delete"}</button>

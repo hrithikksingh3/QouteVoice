@@ -2,6 +2,7 @@ import type {Metadata,Viewport} from "next";
 import "./globals.css";
 import "./theme.css";
 import "./ui.css";
+import "./responsive.css";
 import {ToastProvider} from "@/components/ToastProvider";
 import {ConfirmProvider} from "@/components/ConfirmProvider";
 export const metadata:Metadata={
