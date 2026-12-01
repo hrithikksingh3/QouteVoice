@@ -6,6 +6,6 @@
 const LINKEDIN_URL = "";
 
 export const DEVELOPER = {
-  name: "Hritik",
+  name: "Hrithik",
   linkedin: process.env.NEXT_PUBLIC_DEVELOPER_LINKEDIN || LINKEDIN_URL,
 };
