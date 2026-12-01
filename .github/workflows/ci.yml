@@ -17,6 +17,7 @@ jobs:
       - run: npm run test:worker
       - run: npm run test:web
       - run: npm run check:secrets
+      - run: npm run check:brain
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run build:web
       # Proves the Worker bundles for the Workers runtime and fits the free plan's 3 MB limit.

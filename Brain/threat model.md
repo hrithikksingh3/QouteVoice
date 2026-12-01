@@ -1,19 +1,64 @@
 # Threat model
 
-| Threat | Control |
+A threat model answers four questions: **What are we protecting? Who might attack? How? What stops them?**
+
+## 1. Assets (what we protect)
+1. **User accounts & sessions** (access = everything)
+2. **Business data**: clients' contact details, prices, quotations
+3. **The ability to send email as the platform** (reputation)
+4. **Availability** (it must stay up on free tiers)
+5. **Secrets** (database URL, signing key, provider keys)
+
+## 2. Attackers
+| Who | Wants |
 |---|---|
-| Credential stuffing / brute force | Per-IP and per-email limits (Postgres), 8-failure 15-minute lock, uniform error and timing for unknown accounts |
-| Account takeover | Passwords never leave the browser (600k-iteration PBKDF2 key); HttpOnly/Secure/SameSite=Strict cookies; refresh rotation; revocable sessions; reset invalidates all sessions |
-| Password-hash theft from the DB | Stored value is a salted SHA-256 of a 256-bit derived key; guessing requires the full browser-side KDF per attempt |
-| XSS | React escaping, strict CSP on the static host, no HTML rendering of user content, JSON-only API |
-| CSRF | Custom header + Origin allow-list + SameSite=Strict + CORS allow-list |
-| SQL injection | Parameterised queries only; LIKE wildcards escaped |
-| IDOR / tenant leakage | Every query scoped by `UserId` from the token; foreign ids return 404; covered by an exhaustive test |
-| SSRF | The API makes no user-directed fetches; logos are read by internal id only |
-| Malicious uploads / path traversal | Type allow-list + magic bytes, 1 MB cap, generated ids, no filenames used, `nosniff` + sandbox CSP, SVG rejected |
-| Formula / document injection | XLSX inline strings + apostrophe guard; PDF writer escapes and restricts to Latin-1 |
-| Email abuse | Auth required, idempotent sends, recipient chosen per request, Resend daily cap, per-user rate limit |
-| API abuse / DoS | 2 MB body cap, pagination caps, 200-line cap, Cloudflare's network protection; accepted residual: in-memory per-user limiter is per-isolate |
-| Privilege escalation | No roles exist; one tenant per user |
-| Data leakage in logs/errors | Generic error bodies; logs hold request id and exception type only |
-| Residual risks | Server cannot enforce password policy (browser enforces); free-tier limits are availability risks; no WAF on the free plan |
+| Opportunistic bots | credential stuffing, spam, free email relay |
+| Curious/malicious user | another tenant's data (IDOR), free resources |
+| Phisher | steal sessions/passwords |
+| Insider/mistake | leak a secret in git or logs |
+| Supply-chain | malicious/vulnerable dependency |
+
+## 3. Trust boundaries
+```mermaid
+flowchart LR
+  A["Internet / browser<br/>UNTRUSTED"] -->|"HTTPS + CSP + CORS + CSRF"| B["Render static site"]
+  A -->|"/api (rewrite)"| C["Worker<br/>validates EVERYTHING"]
+  C -->|"parameterised SQL, scoped by UserId"| D[("Neon")]
+  C -->|"API key (secret)"| E["Resend"]
+```
+Rule: **everything crossing from the browser is untrusted** — body, query, headers, file names, ids.
+
+## 4. Threats → controls → tests
+| Threat (STRIDE) | Scenario | Control | Evidence |
+|---|---|---|---|
+| **S**poofing | stuff stolen passwords | rate limits, lock, Turnstile (opt), breach check, uniform errors | `authentication` tests |
+| Spoofing | forge a session token | HMAC-signed JWT + server session row; `alg:none` rejected; token `typ` checked | tamper/expiry tests |
+| **T**ampering | change price/total in the request | server recomputes; totals not accepted from client | `edits drafts` test |
+| Tampering | SQL injection | parameterised SQL, whitelisted `ORDER BY` | injection test |
+| **R**epudiation | "I never deleted that" | audit log of sensitive actions | audit assertions |
+| **I**nformation disclosure | read another user's quotation (IDOR) | `UserId` scope; 404 | tenant isolation test (16 ops) |
+| Info disclosure | error messages leak internals | generic errors, request id | error-shape tests |
+| Info disclosure | secrets in git/logs | scanner, safe logging, history scan | `check:secrets` |
+| Info disclosure | reset token in logs/Referer | URL **fragment** | design + test of link format |
+| **D**enial of service | flood the API | Cloudflare edge, per-user/IP limits, body caps, pagination caps | rate-limit tests |
+| DoS | huge uploads | 1 MB cap + 2 MB body cap | upload tests |
+| DoS | burn free-tier DB hours | no keep-alive pings; daily cron only | design |
+| **E**levation of privilege | call an endpoint meant for logged-in users | **deny-by-default** + route enumeration test | `account.test.ts` |
+| EoP | mass assignment (set `UserId`, status) | Zod strips unknown fields | validation tests |
+| XSS | inject script via names | React escaping, CSP, JSON API | CSP + design |
+| CSRF | forged cross-site POST | SameSite=Strict, header, Origin | CSRF tests |
+| Clickjacking | frame the app | `X-Frame-Options: DENY`, `frame-ancestors 'none'` | headers |
+| SSRF | make server fetch internal URL | no user-directed fetch; logos by internal id | design |
+| Path traversal | `../../secret` as file id | ids validated as 32-hex; no filesystem | file-id test |
+| Malicious upload | polyglot/exe/SVG-script | magic bytes, allow-list, `nosniff`, sandbox CSP | upload tests |
+| Formula injection | `=cmd` in client name | inline strings + `'` prefix | Excel test |
+| Email abuse | use us as a spam relay | auth + idempotency + provider cap + limiter | email tests |
+| Account takeover via reset | reuse/forge reset link | signed, 30 min, bound to password hash, revokes sessions | reset tests |
+| Dependency compromise | vulnerable package | `npm audit` in CI, Dependabot | 0 findings |
+| Token confusion | use reset token as access token | `typ` claim checked | confusion test |
+
+## 5. Residual risks (accepted, documented)
+No MFA yet · no WAF on the free plan · in-memory per-user limiter is per-instance · CSP allows inline scripts · password policy enforced only in the browser · single-region database.
+
+## 6. Review triggers
+Re-read this page whenever you add: a public route, file handling, a third-party call, a new secret, a new place that renders user text.

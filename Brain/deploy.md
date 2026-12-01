@@ -1,62 +1,99 @@
-# Deployment: Cloudflare Workers (API) + Render Static Site (frontend), free tier
+# Deployment — from your laptop to live (free tier, always on)
 
 ```
-Browser ──► Render Static Site (apps/web/out)      always on, CDN, no sleep
+Browser ──► Render Static Site (apps/web/out)       always on, CDN, no sleep
               │  /api/*  (rewrite)
               ▼
-           Cloudflare Worker (apps/worker)          always on, no cold start
-              ├─► Neon Postgres (free)              scales to zero, wakes in ~1 s
+           Cloudflare Worker (apps/worker)           always on, no cold start
+              ├─► Neon Postgres (free)               sleeps when idle, wakes in ~1 s
               ├─► Workers KV (logos, free)
               └─► Resend (email, free 100/day)
 ```
+**Current live addresses:** site `https://quotevoice.onrender.com` · API `https://quotevoice-api.hrithikwebsoultions.workers.dev`.
 
-Everything below is free and needs no card **except** that Cloudflare, Neon, Render and Resend each need an account.
-Only the Worker's 10 ms CPU limit shapes the design (see [decisions](decisions.md)).
+## Part A — One-time setup
 
-## 0. Prerequisites
-Node 20+, `npm install` at the repo root. Log in once: `npx wrangler login`.
-
-## 1. Database (Neon)
-1. Create a Neon project, copy the **pooled** connection string.
-2. Apply the schema (idempotent; also safe on the database the old .NET API created):
-   ```powershell
-   $env:DATABASE_URL = "postgresql://...-pooler...neon.tech/neondb?sslmode=require"
-   npm run db:migrate
-   ```
-   Accounts created by the old .NET API cannot sign in (different password scheme): use *Forgot password* once.
-
-## 2. Worker (API)
+### A1. Push the code to GitHub
 ```powershell
-cd apps/worker
+cd D:\cdvs_DEV\quotevoice
+git remote -v          # should show your GitHub repo
+git push
+```
+
+### A2. Database (Neon)
+1. Create a Neon project → **Connect** → tick **Connection pooling** → copy the string.
+2. Nothing to run: the Worker creates/updates tables itself on first use (**auto-migration**).
+   *(Optional manual run: `set DATABASE_URL=…` then `npm run db:migrate`.)*
+
+### A3. Worker (API)
+```powershell
+cd apps\worker
+npx wrangler login
 npx wrangler kv namespace create FILES      # paste the printed id into wrangler.toml
-npx wrangler secret put DATABASE_URL        # Neon pooled URL
-npx wrangler secret put JWT_KEY             # 48+ random bytes: node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
-npx wrangler secret put RESEND_API_KEY      # optional until you send email
-npx wrangler secret put RESEND_FROM         # e.g.  QuoteVoice <quotes@your-verified-domain.com>
 ```
-Edit `[vars]` in `wrangler.toml`: set `ALLOWED_ORIGINS` and `WEB_ORIGIN` to your Render URL (you can set a placeholder now and redeploy after step 3). Then:
+Set secrets. **Use the pipe method** — the interactive prompt can silently save an empty value on Windows:
+```bat
+set "DATABASE_URL=postgresql://…pooler…/neondb?sslmode=require"
+node -e "process.stdout.write(process.env.DATABASE_URL)" | npx wrangler secret put DATABASE_URL
+
+node -e "process.stdout.write(require('crypto').randomBytes(64).toString('base64url'))" | npx wrangler secret put JWT_KEY
+
+set "RESEND_API_KEY=re_…"
+node -e "process.stdout.write(process.env.RESEND_API_KEY)" | npx wrangler secret put RESEND_API_KEY
+set "RESEND_FROM=QuoteVoice <quotes@your-verified-domain.com>"
+node -e "process.stdout.write(process.env.RESEND_FROM)" | npx wrangler secret put RESEND_FROM
+```
+(Quotes around the whole `set "…"` are required because `< >` are special in `cmd`.)
+
+Edit `[vars]` in `wrangler.toml`: `ALLOWED_ORIGINS` and `WEB_ORIGIN` = your Render URL (no trailing slash). Then:
 ```powershell
-npm run deploy:worker
+npm run deploy:worker      # runs embed-migrations, then wrangler deploy
 ```
-Note the URL `https://quotevoice-api.<subdomain>.workers.dev`. Check `https://…workers.dev/health/live` and `/health/ready`.
+Check `…workers.dev/health/live` and `/health/ready` → `{"status":"ok"}`.
 
-## 3. Frontend (Render Static Site)
-1. Put `YOUR-SUBDOMAIN` in `render.yaml` (the rewrite destination) and push the repo to GitHub.
-2. Render → New → Blueprint → select the repo. (Or create a Static Site manually: build `npm ci && npm run build:web`, publish dir `apps/web/out`, and add rewrite `/api/*` → `https://quotevoice-api.<subdomain>.workers.dev/api/*` plus the headers in `render.yaml`.)
-3. Copy the Render URL into the Worker's `ALLOWED_ORIGINS` / `WEB_ORIGIN` and run `npm run deploy:worker` again.
+### A4. Frontend (Render)
+1. In `render.yaml` set the rewrite `destination` to `https://<your-worker>.workers.dev/api/*` (already done for this project).
+2. Render → **New → Blueprint** → pick the repo → **Apply**. (Manual alternative: Static Site, build `npm ci && npm run build:web`, publish `apps/web/out`, rewrite `/api/*`, add the headers.)
+3. Every later `git push` redeploys the site automatically.
 
-### If sign-in does not persist (cookies through the rewrite)
-Render documents rewrites to public URLs but not cookie forwarding. If login succeeds but the next request is 401, use one of:
-- **Same-site custom domain (recommended):** put the site on `app.example.com` and the Worker on `api.example.com` (Cloudflare → Workers → Custom domain; needs the domain on Cloudflare DNS). Set `AUTH_SAME_SITE = "Lax"`, `ALLOWED_ORIGINS`/`WEB_ORIGIN` to `https://app.example.com`, and the Render env var `NEXT_PUBLIC_API_URL=https://api.example.com/api/v1` (then rebuild). Remove the rewrite and set CSP `connect-src` to include the API origin.
-- **Cross-site without a domain:** `AUTH_SAME_SITE = "None"`, `NEXT_PUBLIC_API_URL=https://quotevoice-api.<subdomain>.workers.dev/api/v1`. Browsers that block third-party cookies (Safari, some Chrome settings) will not work; not recommended.
+## Part B — Everyday deploys
+| Change | Do |
+|---|---|
+| Frontend only | `git push` (Render rebuilds, ~3 min) |
+| Backend only | `npm run deploy:worker` (seconds) |
+| Database change | add a `migrations/000N_*.sql`, then deploy the Worker — it applies itself |
+| Both | deploy the Worker first, then push the frontend (the API stays backward compatible) |
 
-## 4. Verify
-Register → settings → add a service → client → quotation → download PDF and Excel → send to yourself. Check `GET /health/ready`.
+**Optional auto-deploy of the Worker:** Cloudflare dashboard → Workers → `quotevoice-api` → Settings → Builds → connect GitHub (build `npm ci`, deploy `npm run deploy:worker`).
 
-## 24×7 uptime notes
-- Render static sites and Workers do not sleep. The Worker has no cold start of note.
-- Neon free compute suspends after ~5 minutes idle and resumes on the next query (about one second). **Do not ping the database on a timer**: that keeps compute awake all month and exhausts the free compute hours. `/health/live` never touches the database and is safe for an external monitor (UptimeRobot, Better Stack).
-- Free limits: Workers 100,000 requests/day and 10 ms CPU per request; KV 1,000 writes/day; Resend 100 emails/day; Neon 0.5 GB.
+## Part C — After deploying: verify
+1. Register → reload (still signed in?) → add client/service → quotation → **Download PDF & Excel** → send to yourself.
+2. `npx wrangler tail quotevoice-api` shows no errors / no "exceeded CPU".
+3. Anonymous probe: `GET /api/v1/account/export` → **401**.
 
-## Rollback
-`npx wrangler rollback` (Worker) and Render → Deploys → Rollback (frontend). Schema changes are forward-only and additive.
+## Part D — Optional switches
+| Feature | How |
+|---|---|
+| **Turnstile bot check** | Cloudflare → Turnstile → add widget → `wrangler secret put TURNSTILE_SECRET` + Render env `NEXT_PUBLIC_TURNSTILE_SITE_KEY` → redeploy site |
+| **LinkedIn link in the top bar** | Render env `NEXT_PUBLIC_DEVELOPER_LINKEDIN=https://www.linkedin.com/in/…` (or edit `apps/web/lib/brand.ts`) → redeploy site |
+| **Custom domain** | see below |
+
+### If login does not persist (cookie through the rewrite)
+Render documents rewrites to public URLs but not cookie forwarding. If login succeeds but the next request is 401 (it worked in our tests): use a **same-site custom domain** — site on `app.example.com`, Worker on `api.example.com`, set `AUTH_SAME_SITE="Lax"`, `ALLOWED_ORIGINS`/`WEB_ORIGIN` to the site, and build with `NEXT_PUBLIC_API_URL=https://api.example.com/api/v1`.
+
+## Part E — Rollback
+`npx wrangler rollback` (Worker) · Render → Deploys → Rollback (site). Migrations are additive so old code keeps working.
+
+## Free-tier uptime notes
+- Render static + Workers never sleep. Neon sleeps after ~5 min idle and wakes in ~1 s on the next query.
+- **Never ping `/health/ready` on a timer** (wakes Neon). Use `/health/live` for monitors (no DB).
+- Limits: Workers 100k req/day · KV 1,000 writes/day · Resend 100 emails/day · Neon 0.5 GB.
+
+## Common deployment mistakes (all happened once)
+| Mistake | Symptom | Fix |
+|---|---|---|
+| KV id left as placeholder | `KV namespace … is not valid` on deploy | `wrangler kv namespace list` → paste id |
+| `JWT_KEY` too short/empty | every route `INTERNAL_ERROR` | set a 64-byte key by pipe |
+| `DATABASE_URL` saved empty | `/health/ready` 503, log "not a valid URL" | set by pipe |
+| `ALLOWED_ORIGINS` wrong | 403 "could not be verified" | exact origin, no trailing slash |
+| Resend recipient `example.com` | 422 | use a real address |
