@@ -46,3 +46,7 @@ API ported from ASP.NET Core to a Cloudflare Worker (Hono, Neon, KV, Resend); fr
 - **PDF design**: 3 templates (Classic, Modern, Minimal), paper size, density, date and currency style, logo position/size, row numbers, platform tags, status watermark, custom title; **Preview PDF** with unsaved settings; **Reference / PO number** on quotations.
 - **Custom domain ready**: `ALLOWED_ORIGINS` already lists `quotevoice.codersvoice.me` and `qoutevoice.codersvoice.me`.
 - Migration `0004_admin_signup_pdf.sql`. Tests: 118 worker + 13 web.
+
+## 2026-12-01 (later) — Branded e-mails
+- New `apps/worker/src/emailTemplate.ts`: table-based HTML e-mails with inline styles (works in Gmail/Outlook/Apple Mail), a plain-text twin, a hidden preheader, a button plus a copy-paste link fallback. Every dynamic value is HTML-escaped, colours must match `#RRGGBB`, and only `https://` (or localhost) links become hrefs.
+- Verify-email and reset-password mails now use the QuoteVoice look; quotation mails go out in the sender's business name and brand colour with a summary card (number, valid until, total). Tests: `test/emailTemplate.test.ts`.

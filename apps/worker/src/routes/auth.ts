@@ -5,6 +5,7 @@ import { adminEmails, loadSignupConfig, normalizeInvite } from "../appSettings";
 import { isDisposableEmail } from "../disposable";
 import { HttpError } from "../errors";
 import { auditQuery, type Query } from "../db";
+import { accountEmail } from "../emailTemplate";
 import { hashPassword, randomToken, sha256Hex, signJwt, verifyJwt, verifyPassword } from "../security";
 import { loginSchema, recoverySchema, registerSchema, resetSchema, verifySchema } from "../schemas";
 
@@ -168,7 +169,8 @@ async function sendLink(c: Ctx, user: { Id: string; Email: string; PasswordHash:
   // The fragment keeps the token out of request URLs, proxy logs and Referer headers.
   const link = `${linkOrigin(c)}/${page}/#token=${encodeURIComponent(token)}&email=${encodeURIComponent(user.Email)}`;
   try {
-    await c.var.deps.email.send(user.Email, subject, `Use this link within 30 minutes:\n${link}\n\nIf you did not request this, ignore this message.`, [], crypto.randomUUID());
+    const mail = accountEmail(purpose === "password-reset" ? "reset" : "verify", link);
+    await c.var.deps.email.send(user.Email, subject, mail.text, [], crypto.randomUUID(), mail.html);
   } catch (error) { console.warn(`Account email delivery failed: ${String((error as Error)?.message).slice(0, 120)}`); }
 }
 

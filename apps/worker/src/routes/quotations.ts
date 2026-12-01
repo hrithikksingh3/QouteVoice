@@ -8,7 +8,8 @@ import { calculate, round2, toCents, totalsFromSubtotals, type Totals } from "..
 import { previewSchema, quotationSchema, sendSchema, statusSchema, type QuotationInput } from "../schemas";
 import { sha256Hex } from "../security";
 import { fileIdFromUrl } from "../storage";
-import { buildPdf } from "../documents/pdf";
+import { buildPdf, formatMoney } from "../documents/pdf";
+import { quotationEmail } from "../emailTemplate";
 import { buildXlsx } from "../documents/xlsx";
 import type { Attachment } from "../email";
 
@@ -291,7 +292,10 @@ quotations.post("/:id/send", async c => {
   } catch { throw conflict(); }
   let status = "failed";
   try {
-    const messageId = await c.var.deps.email.send(r.recipient, r.subject, r.message, files, key);
+    const [brand] = await db.query<{ BusinessName: string | null; Name: string; BrandColor: string | null }>(`SELECT "BusinessName","Name","BrandColor" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
+    const html = quotationEmail({ business: brand?.BusinessName || brand?.Name || "Your service provider", color: brand?.BrandColor ?? undefined, message: r.message, number: q.number, campaign: q.campaignName,
+      validUntil: String(q.expiryDate), total: formatMoney(totalsOf(q).total, q.currency), excel: r.includeExcel });
+    const messageId = await c.var.deps.email.send(r.recipient, r.subject, r.message, files, key, html);
     status = "sent";
     await db.batch([
       { text: `UPDATE "EmailDeliveries" SET "Status"='sent',"ProviderMessageId"=$2 WHERE "Id"=$1`, params: [deliveryId, messageId] },
