@@ -49,3 +49,11 @@ Page 1: your branding, client details, the scope table and totals. The **terms, 
 - Accented Latin letters work in the PDF; some scripts (Hindi, emoji) show as `?` in the **PDF** but are fine in Excel.
 - Logos are resized automatically.
 - Your data is yours: **Download my data** gives a complete copy.
+
+## 9. New in December 2026
+- **Delete means delete.** Clients, services, packages and quotations are removed for good (after a confirmation). Deleting a client that has quotations warns you and deletes those quotations too. In **Quotations**, tick rows and press *Delete selected* to remove many at once. Quotations you already made keep their own copy of services, so deleting a service never changes them.
+- **Notifications.** A small message appears top-right after every action (saved, deleted, error).
+- **Invite codes.** If the owner made sign-up invite-only, paste your `QV-…` code on the Create-account page.
+- **PDF design** (Settings → PDF & documents): pick *Classic*, *Modern* or *Minimal*, choose colour, paper (A4/Letter), row spacing, date format, symbol or code for money, logo side and size, numbered rows, platform labels and the EXPIRED/CANCELLED watermark. **Preview PDF** shows a sample with your unsaved choices.
+- **Reference / PO number** on a quotation appears in the PDF header.
+- **Storage** (Settings → Account & security) shows how much you keep and removes old archived leftovers.

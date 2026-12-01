@@ -64,3 +64,8 @@ and the writer **escapes** `( ) \` and non-ASCII bytes. Very long words are brok
 
 ## 10. Interview angle
 Great story: *measure → find a constraint (10 ms) → build the simplest thing that meets it → test it with an independent parser.* Also be able to explain "what is inside a PDF file" (objects + cross-reference table + content stream).
+
+## 11. Design system (added 2026-12-01)
+`documents/pdf.ts` reads options (`pdfOptions(profile)`): **template** `classic | modern | minimal`, `pdfTitle` (up to 24 chars), `pdfPaper` A4/Letter, `pdfDensity` comfortable/compact, `pdfDateFormat` dmy/mdy/iso, `pdfCurrencyStyle` code/symbol (`formatMoney`), line numbers, platform tags, logo position/size, status watermark (Cancelled/Expired, drawn with `textRotated` in `pdfwriter.ts`), amount in words, signature line, footer, brand colour, plus a **Reference/PO** row in the header. They are profile columns (migration `0004`) validated by Zod enums.
+
+**Preview**: `POST /quotations/preview/pdf` with optional `overrides` (a partial of the same options, validated by `previewSchema`) renders a sample quotation with saved settings plus unsaved overrides and returns `application/pdf`, `no-store`. The settings tab opens it in a new tab as a blob URL (the CSP `frame-src` forbids iframes, so it is not embedded). `pdfwriter.test.ts` covers each option.

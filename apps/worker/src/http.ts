@@ -53,7 +53,8 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!claims || claims.typ !== "access" || typeof claims.sub !== "string" || typeof claims.sid !== "string") throw unauthorized;
   // Sessions are revocable: logout and password reset take effect immediately.
   const rows = await c.var.deps.db.query(
-    `SELECT 1 FROM "RefreshSessions" WHERE "Id"=$1::uuid AND "UserId"=$2::uuid AND "RevokedAt" IS NULL AND "ExpiresAt">now()`,
+    `SELECT 1 FROM "RefreshSessions" s JOIN "Users" u ON u."Id"=s."UserId"
+     WHERE s."Id"=$1::uuid AND s."UserId"=$2::uuid AND s."RevokedAt" IS NULL AND s."ExpiresAt">now() AND u."DisabledAt" IS NULL`,
     [claims.sid, claims.sub]);
   if (!rows.length) throw unauthorized;
   limitUser(claims.sub);
@@ -103,4 +104,10 @@ export async function requireHuman(c: Ctx, token?: string): Promise<void> {
     }
   } catch { ok = false; } // fail closed: if the check cannot be completed, the request is refused
   if (!ok) throw new HttpError(400, "CAPTCHA_FAILED", "The security check failed. Please try again.");
+}
+
+/** Origin used in e-mailed links: the site the user is actually on (if allow-listed), so custom domains just work. */
+export function linkOrigin(c: Ctx): string {
+  const origin = (c.req.header("origin") ?? "").replace(/\/$/, "");
+  return origin && allowedOrigins(c.env).includes(origin) ? origin : (c.env.WEB_ORIGIN || "").replace(/\/$/, "");
 }

@@ -30,3 +30,19 @@ API ported from ASP.NET Core to a Cloudflare Worker (Hono, Neon, KV, Resend); fr
 **Docs**
 - Brain rewritten for beginners and interviews (glossary, code tours, authentication, scaling, interview Q&A).
 
+## 2026-12-01 — Real delete, toasts, signup control, admin, PDF design
+**Fixed**
+- **Excel "We found a problem with some content… recover"**: the print-area defined name in `workbook.xml` contained an unescaped `&` (sheet name `Terms & Notes`). It is now XML-escaped (`esc()`), `styles.xml` gained the missing `cellStyles`/`dxfs`, and a test validates every XML part of the workbook with `fast-xml-parser`.
+
+**Changed**
+- **Archive → Delete.** Clients, services, packages, platforms, social profiles and quotations are now *permanently deleted* (the free Neon database is only 512 MB). A client that has quotations needs `?cascade=1`; a service used in packages needs `?force=1`; the UI asks first through a proper confirmation dialog. Quotations also have **bulk delete**.
+- Account → **Storage** shows counts and can **purge** leftovers archived by older versions.
+
+**Added**
+- **Toast notifications** for every create/update/delete (central: `lib/notify.ts` + `api.ts` events + `ToastProvider`), and an accessible `ConfirmProvider` dialog.
+- **Signup control**: open / invite-only / closed, a maximum number of users, invitation codes, disposable-email blocking, per-account quotas, "verified email required to send quotations".
+- **Admin console** `/admin` (owner only, `ADMIN_EMAILS` secret): stats, signup settings, invites, users (disable / enable / delete), manual clean-up.
+- **Daily cron** now also expires old quotations and removes stale unverified accounts.
+- **PDF design**: 3 templates (Classic, Modern, Minimal), paper size, density, date and currency style, logo position/size, row numbers, platform tags, status watermark, custom title; **Preview PDF** with unsaved settings; **Reference / PO number** on quotations.
+- **Custom domain ready**: `ALLOWED_ORIGINS` already lists `quotevoice.codersvoice.me` and `qoutevoice.codersvoice.me`.
+- Migration `0004_admin_signup_pdf.sql`. Tests: 118 worker + 13 web.

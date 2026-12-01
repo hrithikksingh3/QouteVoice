@@ -92,3 +92,13 @@ Manual: log in as user A, copy a quotation id, log in as user B and request it �
 - [ ] Turnstile enabled (recommended) · edge rate-limit rule added
 - [ ] Old credentials from the previous stack rotated; local `.env` deleted
 - [ ] External uptime monitor on `/health/live`
+
+## 12. Added 2026-12-01 — abuse and bot controls
+- **Signup policy**: open / invite / closed + user cap (`appSettings.ts`); invite codes stored as SHA-256 hashes, shown once.
+- **Disposable-email blocklist** (`disposable.ts`) at registration.
+- **Verified email required to send quotations** (`EMAIL_NOT_VERIFIED`) stops the app being used as a spam relay.
+- **Per-account quotas** (`limits.ts`, `QUOTA_EXCEEDED`) bound storage per user.
+- **Disabled users** are rejected on every request (`requireAuth` joins `DisabledAt`) and their sessions revoked.
+- **Admin routes**: session + `ADMIN_EMAILS` + verified email; non-admins get `404`. The deny-by-default test enumerates the admin routes.
+- Existing: Turnstile (optional), Postgres fixed-window rate limits, per-user limiter, breached-password check.
+- **Custom origins** are an explicit allow-list (`ALLOWED_ORIGINS`); links in emails use `WEB_ORIGIN`.

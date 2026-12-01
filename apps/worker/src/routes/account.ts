@@ -5,6 +5,7 @@ import { auditQuery, camelDeep, withStatusName } from "../db";
 import { HttpError } from "../errors";
 import { changePasswordSchema, deleteAccountSchema } from "../schemas";
 import { hashPassword, verifyPassword } from "../security";
+import { deleteUserData } from "../accountOps";
 
 /** Self-service account controls. Every route here is authenticated (deny-by-default in app.ts). */
 export const account = new Hono<AppEnv>();
@@ -82,24 +83,42 @@ account.post("/delete", async c => {
   await rateLimit(c, `del:${c.var.userId}`, 3);
   const input = await body(c, deleteAccountSchema);
   if (!(await verifyPassword(input.password, await currentHash(c)))) throw wrongPassword();
-  const u = c.var.userId;
-  await c.var.deps.db.batch([
-    { text: `DELETE FROM "EmailDeliveries" WHERE "QuotationId" IN (SELECT "Id" FROM "Quotations" WHERE "UserId"=$1)`, params: [u] },
-    { text: `DELETE FROM "Quotations" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "Packages" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "Deliverables" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "Clients" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "SocialProfiles" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "SocialPlatforms" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "Profiles" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "RefreshSessions" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "AuditEvents" WHERE "UserId"=$1`, params: [u] },
-    { text: `DELETE FROM "Users" WHERE "Id"=$1`, params: [u] },
-    // Anonymous tombstone: proves a deletion happened without keeping any personal data.
-    { text: `INSERT INTO "AuditEvents" ("Id","Type") VALUES ($1,'ACCOUNT_DELETED')`, params: [crypto.randomUUID()] },
-  ]);
-  await c.var.deps.files.deleteByOwner(u).catch(() => undefined); // best effort: logos are not personal records
+  await deleteUserData(c.var.deps.db, c.var.deps.files, c.var.userId);
   deleteCookie(c, "qv_access", { path: "/api" });
   deleteCookie(c, "qv_refresh", { path: "/api" });
+  return c.json({ success: true });
+});
+
+/** What the user stores, and how much of it is "archived" leftovers that can be purged. */
+account.get("/storage", async c => {
+  const [row] = await c.var.deps.db.query<Record<string, number>>(
+    `SELECT
+       (SELECT count(*)::int FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NULL) AS clients,
+       (SELECT count(*)::int FROM "Deliverables" WHERE "UserId"=$1 AND "DeletedAt" IS NULL) AS services,
+       (SELECT count(*)::int FROM "Packages" WHERE "UserId"=$1 AND "DeletedAt" IS NULL) AS packages,
+       (SELECT count(*)::int FROM "Quotations" q WHERE q."UserId"=$1 AND q."DeletedAt" IS NULL AND q."ClientId" NOT IN (SELECT "Id" FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL)) AS quotations,
+       (SELECT count(*)::int FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL) AS "archivedClients",
+       (SELECT count(*)::int FROM "Quotations" q WHERE q."UserId"=$1 AND (q."DeletedAt" IS NOT NULL OR q."ClientId" IN (SELECT "Id" FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL))) AS "archivedQuotations",
+       (SELECT count(*)::int FROM "Deliverables" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL) AS "archivedServices",
+       (SELECT count(*)::int FROM "Packages" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL) AS "archivedPackages",
+       (SELECT count(*)::int FROM "SocialPlatforms" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL) + (SELECT count(*)::int FROM "SocialProfiles" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL) AS "archivedOther"`, [c.var.userId]);
+  const archived = row.archivedClients + row.archivedQuotations + row.archivedServices + row.archivedPackages + row.archivedOther;
+  return c.json({ ...row, archivedTotal: archived });
+});
+
+/** Permanently removes everything previously "archived" (older versions of the app only hid items). */
+account.post("/purge-archived", async c => {
+  const u = c.var.userId;
+  const doomed = `SELECT "Id" FROM "Quotations" WHERE "UserId"=$1 AND ("DeletedAt" IS NOT NULL OR "ClientId" IN (SELECT "Id" FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL))`;
+  await c.var.deps.db.batch([
+    { text: `DELETE FROM "EmailDeliveries" WHERE "QuotationId" IN (${doomed})`, params: [u] },
+    { text: `DELETE FROM "Quotations" WHERE "Id" IN (${doomed})`, params: [u] },
+    { text: `DELETE FROM "Clients" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL`, params: [u] },
+    { text: `DELETE FROM "Packages" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL`, params: [u] },
+    { text: `DELETE FROM "Deliverables" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL`, params: [u] },
+    { text: `DELETE FROM "SocialPlatforms" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL`, params: [u] },
+    { text: `DELETE FROM "SocialProfiles" WHERE "UserId"=$1 AND "DeletedAt" IS NOT NULL`, params: [u] },
+    auditQuery(u, "ARCHIVED_PURGED"),
+  ]);
   return c.json({ success: true });
 });

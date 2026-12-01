@@ -263,3 +263,14 @@ How to use this page: **read the pitch aloud 3 times**, then cover the answers a
 18. *Why parameterised queries?* Data can never become code.
 19. *What is k-anonymity (HIBP)?* Send a hash prefix; the server can't tell which password.
 20. *What does "deny by default" mean?* Forbidden unless explicitly allowed.
+
+## Added 2026-12-01
+21. *Why switch from archive to hard delete?* The free DB is 512 MB and hidden rows still cost space. Safety comes from confirmations, explicit `cascade`/`force` flags, and quotations storing their own item copies.
+22. *How do you stop bots filling a free database?* Layers: invite/closed mode, user cap, disposable-email block, Turnstile, rate limits, verified-email-to-send, per-account quotas, unverified-account cleanup, admin disable/delete.
+23. *How is the admin protected?* Env allow-list (`ADMIN_EMAILS` secret) **and** verified email **and** a valid session; others get 404; admins cannot be disabled from the UI; the routes are in the deny-by-default test.
+24. *Why store invite codes hashed?* Same reason as passwords: a DB leak must not reveal usable codes; they are shown once.
+25. *How do toasts work without every page calling them?* A central event from the API wrapper, a mapping table, a provider; screens can override and the provider de-duplicates.
+26. *What caused the corrupt Excel file?* An unescaped `&` in an XML defined name; fixed by escaping and guarded by a validator test. Lesson: escape every XML string.
+27. *How did you make a custom domain easy?* The same-site `/api` rewrite keeps cookies first-party, and the Worker allow-list already contains the domain.
+28. *How do you preview unsaved settings safely?* A POST with a Zod-validated partial override, sample data only, `no-store`, opened as a blob in a new tab (the CSP forbids framing).
+29. *How do you keep migrations safe on a live DB?* Additive, idempotent SQL embedded into the Worker and applied by `ensureSchema()`.

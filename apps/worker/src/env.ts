@@ -22,6 +22,18 @@ export interface Env {
   RESEND_REPLY_TO?: string;
   /** Cloudflare Turnstile secret key. When set, register / login / forgot-password require a valid challenge token. */
   TURNSTILE_SECRET?: string;
+  /** Comma-separated e-mail addresses that may use /admin (must also be verified). */
+  ADMIN_EMAILS?: string;
+  /** open | invite | closed. Can be changed at runtime from the admin page (the database value wins). */
+  SIGNUP_MODE?: string;
+  /** Maximum number of accounts (0 = unlimited). Also changeable from the admin page. */
+  MAX_USERS?: string;
+  /** Set to "false" to let unverified accounts send quotation e-mails (default: verification required). */
+  REQUIRE_VERIFIED_EMAIL?: string;
+  /** Set to "true" to allow throwaway-mailbox domains at sign-up. */
+  ALLOW_DISPOSABLE_EMAIL?: string;
+  /** Daily clean-up: delete accounts that never verified and never made a quotation after N days (0 = off). */
+  AUTO_PURGE_UNVERIFIED_DAYS?: string;
   /** Workers KV namespace holding uploaded logos. */
   FILES?: KVNamespace;
   /** Test seam: replaces infrastructure dependencies. */

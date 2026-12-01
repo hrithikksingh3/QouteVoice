@@ -37,6 +37,7 @@ const kv = {
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:3000";
 const env: Env = {
   DATABASE_URL: "unused", JWT_KEY: "local-dev-key-".repeat(4), ALLOWED_ORIGINS: webOrigin, WEB_ORIGIN: webOrigin, AUTH_SECURE_COOKIES: "false",
+  ...(process.env.ADMIN_EMAILS ? { ADMIN_EMAILS: process.env.ADMIN_EMAILS } : {}),
   __deps: {
     db, files: new KvFileStorage(kv),
     email: { async send(to, subject, text, attachments) {

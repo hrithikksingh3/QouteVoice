@@ -9,3 +9,8 @@ AUTH_SECURE_COOKIES=false
 # Optional locally (account e-mails and quotation sending need them):
 RESEND_API_KEY=
 RESEND_FROM=QuoteVoice <quotes@your-verified-domain.com>
+
+# Owner(s) who may open /admin (comma-separated, must be a VERIFIED account):
+ADMIN_EMAILS=you@example.com
+# open | invite | closed
+SIGNUP_MODE=open

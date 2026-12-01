@@ -17,7 +17,7 @@ const currency = z.string().trim().length(3).transform(v => v.toUpperCase()).pip
 // `password` is the browser-derived 256-bit key, not the user's password (see security.ts).
 const derivedKey = z.string().regex(DERIVED_KEY);
 const turnstileToken = z.string().max(2048).optional();
-export const registerSchema = z.object({ email, password: derivedKey, displayName: text(120), turnstileToken });
+export const registerSchema = z.object({ email, password: derivedKey, displayName: text(120), turnstileToken, inviteCode: z.string().trim().max(64).optional() });
 export const loginSchema = z.object({ email, password: derivedKey, turnstileToken });
 export const recoverySchema = z.object({ email, turnstileToken });
 export const resetSchema = z.object({ token: text(4000), password: derivedKey });
@@ -52,6 +52,10 @@ export const profileSchema = z.object({
   showAmountInWords: z.boolean().optional(), showSignatureLine: z.boolean().optional(),
   emailSubjectTemplate: patchText(150), emailMessageTemplate: patchText(4000),
   numberStyle: z.enum(NUMBER_STYLES).optional(),
+  pdfTemplate: z.enum(["classic", "modern", "minimal"]).optional(), pdfTitle: patchText(24), pdfPaper: z.enum(["A4", "Letter"]).optional(),
+  pdfDensity: z.enum(["comfortable", "compact"]).optional(), pdfDateFormat: z.enum(["dmy", "mdy", "iso"]).optional(), pdfCurrencyStyle: z.enum(["code", "symbol"]).optional(),
+  pdfShowLineNumbers: z.boolean().optional(), pdfShowPlatformTags: z.boolean().optional(), pdfLogoPosition: z.enum(["left", "right"]).optional(),
+  pdfLogoSize: z.enum(["small", "medium", "large"]).optional(), pdfWatermarkStatus: z.boolean().optional(),
 });
 export const changePasswordSchema = z.object({ currentPassword: derivedKey, newPassword: derivedKey });
 export const deleteAccountSchema = z.object({ password: derivedKey, confirm: z.literal("DELETE") });
@@ -68,7 +72,7 @@ export const socialProfileSchema = z.object({ platform: text(80), handle: text(1
 export const quotationSchema = z.object({
   clientId: uuid, campaignName: text(180), issueDate: isoDate, expiryDate: isoDate, currency,
   discountAmount: num(-1e12, 1e12).default(0), taxRate: num(-1e6, 1e6).default(0), adjustmentAmount: num(-1e12, 1e12).default(0),
-  paymentTerms: optText(4000), terms: optText(12000), notes: optText(4000),
+  paymentTerms: optText(4000), terms: optText(12000), notes: optText(4000), reference: optText(60),
   items: z.array(z.object({ platform: text(80), name: text(160), quantity: z.coerce.number().int().min(1).max(10_000), unitRate: num(0, 10_000_000), description: optText(2000) })).max(200),
   packages: z.array(z.object({ name: text(160), individualValue: num(0, 1_000_000_000), finalPrice: num(0, 1_000_000_000), description: optText(4000) })).max(200),
 });
@@ -78,3 +82,13 @@ export const sendSchema = z.object({
   recipient: email, subject: text(150), message: text(4000), includeExcel: z.boolean().default(false), idempotencyKey: text(100),
 });
 export type QuotationInput = z.infer<typeof quotationSchema>;
+
+/** Unsaved design settings can be previewed on sample data without saving them. */
+export const previewSchema = z.object({
+  overrides: z.object({
+    brandColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/), pdfFooterNote: patchText(160), paymentInstructions: patchText(4000), showAmountInWords: z.boolean(), showSignatureLine: z.boolean(),
+    pdfTemplate: z.enum(["classic", "modern", "minimal"]), pdfTitle: patchText(24), pdfPaper: z.enum(["A4", "Letter"]), pdfDensity: z.enum(["comfortable", "compact"]),
+    pdfDateFormat: z.enum(["dmy", "mdy", "iso"]), pdfCurrencyStyle: z.enum(["code", "symbol"]), pdfShowLineNumbers: z.boolean(), pdfShowPlatformTags: z.boolean(),
+    pdfLogoPosition: z.enum(["left", "right"]), pdfLogoSize: z.enum(["small", "medium", "large"]), pdfWatermarkStatus: z.boolean(),
+  }).partial().optional(),
+});

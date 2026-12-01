@@ -12,9 +12,14 @@ ACCESS_TOKEN_MINUTES = "15"
 REFRESH_TOKEN_DAYS = "14"
 AUTH_SECURE_COOKIES = "true"
 AUTH_SAME_SITE = "Strict"
-# Replace with your Render static-site origin (no trailing slash). Comma-separate several.
-ALLOWED_ORIGINS = "https://quotevoice.onrender.com"
+# Browser origins allowed to call this API (no trailing slash, comma-separated). The custom domain is listed in
+# advance (both spellings) so switching the Render site to it later needs no Worker redeploy.
+ALLOWED_ORIGINS = "https://quotevoice.onrender.com,https://quotevoice.codersvoice.me,https://qoutevoice.codersvoice.me"
 WEB_ORIGIN = "https://quotevoice.onrender.com"
+
+# Sign-up policy (can also be changed live from the Admin page): open | invite | closed, and a user cap (0 = none).
+SIGNUP_MODE = "open"
+# ADMIN_EMAILS (your own address) is a secret:  npx wrangler secret put ADMIN_EMAILS
 
 # Logo storage. Create once:  npx wrangler kv namespace create FILES   then paste the id below.
 [[kv_namespaces]]

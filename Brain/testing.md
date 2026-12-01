@@ -58,3 +58,6 @@ install → typecheck → lint → worker tests → web tests → **secret scan*
 
 ## 9. Interview angle
 Explain *why PGlite* (real SQL semantics without infrastructure), *what a regression test is*, and tell one bug story end-to-end: symptom → root cause → fix → test.
+
+## Update 2026-12-01
+Totals: **118 worker tests** (9 files: api, admin, xlsx, pdfwriter, …) and **13 web tests**. New: `admin.test.ts` (signup modes, invites, caps, disable/delete, 404 for non-admins), `xlsx.test.ts` (XML validity of every part), delete/cascade/force/quota/bulk tests, PDF option tests, custom-origin tests (they need `https://app.test` in `ALLOWED_ORIGINS`). `vitest.config.ts` + `global-setup.ts` regenerate `migrations.generated.ts` first so tests never run on a stale bundle.

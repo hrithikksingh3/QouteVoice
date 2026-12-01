@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { type AppEnv, type Ctx, body, clientIp, jwtSettings, rateLimit, requireHuman } from "../http";
+import { type AppEnv, type Ctx, body, clientIp, jwtSettings, linkOrigin, rateLimit, requireHuman } from "../http";
+import { adminEmails, loadSignupConfig, normalizeInvite } from "../appSettings";
+import { isDisposableEmail } from "../disposable";
 import { HttpError } from "../errors";
 import { auditQuery, type Query } from "../db";
 import { hashPassword, randomToken, sha256Hex, signJwt, verifyJwt, verifyPassword } from "../security";
@@ -43,8 +45,22 @@ auth.post("/register", async c => {
   const email = normalizeEmail(input.email);
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 10);
   const db = c.var.deps.db;
+  // Sign-up policy (owner-controlled): open / invite-only / closed, plus an optional account cap.
+  const policy = await loadSignupConfig(db, c.env);
+  if (policy.effective === "closed") throw new HttpError(403, "SIGNUPS_CLOSED", "Registration is currently closed.");
+  if (policy.effective === "full") throw new HttpError(403, "SIGNUPS_FULL", "We have reached our current user limit. Please try again later.");
+  if (c.env.ALLOW_DISPOSABLE_EMAIL !== "true" && isDisposableEmail(email)) throw new HttpError(400, "DISPOSABLE_EMAIL", "Please use a permanent email address.");
   if ((await db.query(`SELECT 1 FROM "Users" WHERE "Email"=$1`, [email])).length)
     throw new HttpError(409, "EMAIL_IN_USE", "An account with this email already exists. Sign in, or use Forgot password if you have not set a password yet.");
+  let inviteId: string | undefined;
+  if (policy.effective === "invite") {
+    // Atomic claim: two people can never use the last seat of a one-time code.
+    const [claimed] = input.inviteCode ? await db.query<{ Id: string }>(
+      `UPDATE "Invites" SET "Uses"="Uses"+1 WHERE "CodeHash"=$1 AND "Uses"<"MaxUses" AND ("ExpiresAt" IS NULL OR "ExpiresAt">now()) RETURNING "Id"`,
+      [await sha256Hex(normalizeInvite(input.inviteCode))]) : [];
+    if (!claimed) throw new HttpError(403, "INVITE_INVALID", "That invitation code is not valid or has already been used.");
+    inviteId = claimed.Id;
+  }
   const id = crypto.randomUUID();
   const session = await newSession(c, { id, email });
   try {
@@ -55,6 +71,7 @@ auth.post("/register", async c => {
       session.query,
     ]);
   } catch (error) {
+    if (inviteId) await db.query(`UPDATE "Invites" SET "Uses"=GREATEST("Uses"-1,0) WHERE "Id"=$1`, [inviteId]).catch(() => undefined); // give the seat back
     // Only a unique-constraint violation means "email already registered". Anything else is a
     // real fault and must not be disguised as one.
     const e = error as { code?: string; message?: string };
@@ -76,10 +93,11 @@ auth.post("/login", async c => {
   const email = normalizeEmail(input.email);
   await rateLimit(c, `auth:email:${await sha256Hex(email)}`, 10);
   const db = c.var.deps.db;
-  const [user] = await db.query<{ Id: string; Email: string; PasswordHash: string; Locked: boolean }>(
-    `SELECT "Id","Email","PasswordHash", ("LockedUntil" IS NOT NULL AND "LockedUntil">now()) AS "Locked" FROM "Users" WHERE "Email"=$1`, [email]);
+  const [user] = await db.query<{ Id: string; Email: string; PasswordHash: string; Locked: boolean; Disabled: boolean }>(
+    `SELECT "Id","Email","PasswordHash", ("LockedUntil" IS NOT NULL AND "LockedUntil">now()) AS "Locked", ("DisabledAt" IS NOT NULL) AS "Disabled" FROM "Users" WHERE "Email"=$1`, [email]);
   if (!user) { await verifyPassword(input.password, DUMMY_HASH); throw unauthorized(); }
   if (user.Locked) throw unauthorized();
+  if (user.Disabled) { await db.query(`INSERT INTO "AuditEvents" ("Id","UserId","Type") VALUES ($1,$2,'LOGIN_BLOCKED')`, [crypto.randomUUID(), user.Id]); throw unauthorized(); }
   if (!(await verifyPassword(input.password, user.PasswordHash))) {
     await db.batch([
       { text: `UPDATE "Users" SET "FailedLoginCount"="FailedLoginCount"+1,
@@ -90,7 +108,7 @@ auth.post("/login", async c => {
   }
   const session = await newSession(c, { id: user.Id, email: user.Email });
   await db.batch([
-    { text: `UPDATE "Users" SET "FailedLoginCount"=0,"LockedUntil"=NULL WHERE "Id"=$1`, params: [user.Id] },
+    { text: `UPDATE "Users" SET "FailedLoginCount"=0,"LockedUntil"=NULL,"LastLoginAt"=now() WHERE "Id"=$1`, params: [user.Id] },
     auditQuery(user.Id, "LOGIN_SUCCESS"), session.query,
   ]);
   session.apply();
@@ -107,7 +125,7 @@ auth.post("/refresh", async c => {
     `UPDATE "RefreshSessions" SET "RevokedAt"=now() WHERE "TokenHash"=$1 AND "RevokedAt" IS NULL AND "ExpiresAt">now() RETURNING "UserId"`,
     [await sha256Hex(token)]);
   if (!claimed) throw new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
-  const [user] = await db.query<{ Id: string; Email: string }>(`SELECT "Id","Email" FROM "Users" WHERE "Id"=$1`, [claimed.UserId]);
+  const [user] = await db.query<{ Id: string; Email: string }>(`SELECT "Id","Email" FROM "Users" WHERE "Id"=$1 AND "DisabledAt" IS NULL`, [claimed.UserId]);
   if (!user) throw new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
   const session = await newSession(c, { id: user.Id, email: user.Email });
   await db.query(session.query.text, session.query.params);
@@ -127,10 +145,16 @@ auth.post("/logout", async c => {
 });
 
 auth.get("/me", async c => {
-  const [me] = await c.var.deps.db.query(
+  const [me] = await c.var.deps.db.query<{ id: string; displayName: string; email: string; emailVerified: boolean }>(
     `SELECT "Id" AS id, "DisplayName" AS "displayName", "Email" AS email, "EmailVerified" AS "emailVerified" FROM "Users" WHERE "Id"=$1`, [c.var.userId]);
   if (!me) throw new HttpError(401, "UNAUTHORIZED", "Please sign in to continue.");
-  return c.json(me);
+  return c.json({ ...me, isAdmin: me.emailVerified && adminEmails(c.env).includes(me.email.toLowerCase()) });
+});
+
+/** Public: lets the sign-up form show an invitation-code box, or a "closed" message, before the user types anything. */
+auth.get("/signup-config", async c => {
+  const policy = await loadSignupConfig(c.var.deps.db, c.env);
+  return c.json({ mode: policy.effective });
 });
 
 // ---- Account recovery: signed, expiring tokens bound to the current password hash ----
@@ -142,7 +166,7 @@ async function sendLink(c: Ctx, user: { Id: string; Email: string; PasswordHash:
   const now = Math.floor(Date.now() / 1000);
   const token = await signJwt({ typ: purpose, sub: user.Id, fp: await fingerprint(user.PasswordHash), iss, aud, iat: now, exp: now + 1800 }, c.env.JWT_KEY);
   // The fragment keeps the token out of request URLs, proxy logs and Referer headers.
-  const link = `${(c.env.WEB_ORIGIN || "").replace(/\/$/, "")}/${page}/#token=${encodeURIComponent(token)}&email=${encodeURIComponent(user.Email)}`;
+  const link = `${linkOrigin(c)}/${page}/#token=${encodeURIComponent(token)}&email=${encodeURIComponent(user.Email)}`;
   try {
     await c.var.deps.email.send(user.Email, subject, `Use this link within 30 minutes:\n${link}\n\nIf you did not request this, ignore this message.`, [], crypto.randomUUID());
   } catch (error) { console.warn(`Account email delivery failed: ${String((error as Error)?.message).slice(0, 120)}`); }
@@ -175,7 +199,8 @@ auth.post("/reset-password", async c => {
   const user = await readTicket(c, input.token, "password-reset");
   if (!user) throw new HttpError(400, "VALIDATION_ERROR", "This link is invalid or expired.");
   await c.var.deps.db.batch([
-    { text: `UPDATE "Users" SET "PasswordHash"=$2,"FailedLoginCount"=0,"LockedUntil"=NULL WHERE "Id"=$1`, params: [user.Id, await hashPassword(input.password)] },
+    // Following the e-mailed link proves the person controls the inbox, so the address counts as verified.
+    { text: `UPDATE "Users" SET "PasswordHash"=$2,"FailedLoginCount"=0,"LockedUntil"=NULL,"EmailVerified"=true WHERE "Id"=$1`, params: [user.Id, await hashPassword(input.password)] },
     { text: `UPDATE "RefreshSessions" SET "RevokedAt"=now() WHERE "UserId"=$1 AND "RevokedAt" IS NULL`, params: [user.Id] },
     auditQuery(user.Id, "PASSWORD_RESET"),
   ]);

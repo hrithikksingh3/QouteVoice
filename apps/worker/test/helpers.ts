@@ -60,7 +60,7 @@ export function fakeKv(): KVNamespace {
   } as unknown as KVNamespace;
 }
 
-export async function setup(options: { failEmail?: boolean; turnstile?: boolean } = {}) {
+export async function setup(options: { failEmail?: boolean; turnstile?: boolean; env?: Partial<Env> } = {}) {
   const db = await pgliteDb();
   const email = fakeEmail({ fail: options.failEmail });
   const files: FileStorage = new KvFileStorage(fakeKv());
@@ -68,6 +68,7 @@ export async function setup(options: { failEmail?: boolean; turnstile?: boolean 
     DATABASE_URL: "unused", JWT_KEY: "test-key-".repeat(8), ALLOWED_ORIGINS: ORIGIN, WEB_ORIGIN: ORIGIN,
     __deps: { db, files, email: email.service, ...(options.turnstile ? { verifyHuman: async (token: string) => token === "good-token" } : {}) },
     ...(options.turnstile ? { TURNSTILE_SECRET: "test-secret" } : {}),
+    ...options.env,
   };
   const app = createApp();
 
@@ -99,11 +100,12 @@ export async function setup(options: { failEmail?: boolean; turnstile?: boolean 
   }
 
   let counter = 0;
-  async function register(name = "Asha") {
+  async function register(name = "Asha", options: { verified?: boolean; email?: string } = {}) {
     const s = new Session();
-    const email = `user${++counter}-${Math.random().toString(36).slice(2, 7)}@example.com`;
+    const email = options.email ?? `user${++counter}-${Math.random().toString(36).slice(2, 7)}@example.com`;
     const r = await s.call("POST", "/api/v1/auth/register", { email, password: "correct horse battery", displayName: name });
     if (r.status !== 201) throw new Error("register failed " + r.status);
+    if (options.verified !== false) await db.query(`UPDATE "Users" SET "EmailVerified"=true WHERE "Email"=$1`, [email]);
     return { s, email };
   }
   return { env, app, db, email, files, Session, register };

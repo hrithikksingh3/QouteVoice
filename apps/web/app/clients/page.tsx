@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import { ClientEditor, type Client } from "@/components/ClientEditor";
 import { EditorDialog } from "@/components/EditorDialog";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
+import { ApiError } from "@/lib/errors";
 
 type Row = Client & { quotationCount?: number };
 const SORTS: [string, string][] = [["name", "Name A–Z"], ["company", "Company A–Z"], ["newest", "Newest first"], ["oldest", "Oldest first"]];
@@ -17,6 +19,7 @@ export default function Clients() {
   const [input, setInput] = useState(""), [query, setQuery] = useState(""), [sort, setSort] = useState("name");
   const [loading, setLoading] = useState(true), [error, setError] = useState(""), [notice, setNotice] = useState(""), [editor, setEditor] = useState<Client | null | undefined>(), [busy, setBusy] = useState("");
   const { toast } = useToast();
+  const confirm = useConfirm();
   const first = useRef(true);
 
   useEffect(() => { // live search 400 ms after typing stops; the Search button / Enter applies immediately
@@ -35,11 +38,20 @@ export default function Clients() {
   }, [page, query, sort]);
   useEffect(() => { void load(); }, [load]);
 
-  async function archive(c: Client) {
-    if (!window.confirm("Archive " + c.name + "? Existing quotations will be retained.")) return;
+  async function remove(c: Client) {
+    const name = c.company || c.name;
+    if (!await confirm({ title: "Delete " + name + "?", message: "This permanently removes the client. It cannot be undone.", confirmLabel: "Delete client", tone: "danger" })) return;
     setBusy(c.id);
-    try { await api("/clients/" + c.id, { method: "DELETE" }); setNotice("Client archived. Existing quotations are retained."); toast("Client archived."); await load(); }
-    catch (e) { const message = e instanceof Error ? e.message : "Could not archive client."; setError(message); toast(message, "error"); }
+    try {
+      try { await api("/clients/" + c.id, { method: "DELETE" }); }
+      catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "CLIENT_HAS_QUOTATIONS") throw e;
+        const n = e.details?.quotations ?? "some";
+        if (!await confirm({ title: "Also delete " + n + " quotation(s)?", message: name + " has " + n + " quotation(s). Deleting the client permanently deletes them too.", confirmLabel: "Delete client and quotations", tone: "danger" })) return;
+        await api("/clients/" + c.id + "?cascade=1", { method: "DELETE" });
+      }
+      setNotice(""); await load();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not delete client."); }
     finally { setBusy(""); }
   }
 
@@ -67,7 +79,7 @@ export default function Clients() {
               <td><div className="inline-actions">
                 <button className="button secondary small" onClick={() => setEditor(c)}>Edit</button>
                 <Link className="button secondary small" href={"/quotations/new/?client=" + c.id}>New quotation</Link>
-                <button className="button secondary small danger" disabled={!!busy} onClick={() => archive(c)}>{busy === c.id ? "Archiving…" : "Archive"}</button>
+                <button className="button secondary small danger" disabled={!!busy} onClick={() => remove(c)}>{busy === c.id ? "Deleting…" : "Delete"}</button>
               </div></td></tr>)}</tbody></table></div>
         </> : !error && <div className="empty"><h2>{query ? "No clients match your search" : "Who is your next proposal for?"}</h2>
           <p>{query ? "Try a different name, company or email." : "Add a contact and their business. You can update all details later."}</p>

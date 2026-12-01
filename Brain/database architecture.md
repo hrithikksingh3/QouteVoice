@@ -118,3 +118,6 @@ Fewer layers, exact control of SQL, tiny bundle (the 10 ms CPU budget and 3 MB l
 
 ## 10. Interview angle
 Be ready to explain: snapshots vs references; soft vs hard delete; why UUIDs; why `numeric` not `float`; what an index is and which ones you added and why; what a transaction protects; how migrations stay safe; how tenant isolation is enforced (every WHERE has `UserId`, and a test proves cross-user access gives 404).
+
+## Migration 0004 (2026-12-01) — `0004_admin_signup_pdf.sql`
+Adds `AppSettings(Key, Value, UpdatedAt)` (signup mode / max users), `Invites(Id, CodeHash, Label, MaxUses, Uses, ExpiresAt, CreatedAt)`, `Users.DisabledAt` and `Users.LastLoginAt`, `Quotations.Reference`, and the profile PDF option columns (template, title, paper, density, date format, currency style, line numbers, platform tags, logo position/size, status watermark). Additive and idempotent, applied by `ensureSchema()`. Deletes are real `DELETE`s now (`DeletedAt` is kept only so old data can be purged).

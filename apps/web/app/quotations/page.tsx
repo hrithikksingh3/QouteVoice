@@ -6,6 +6,7 @@ import { Shell } from "@/components/Shell";
 import { SearchBar } from "@/components/SearchBar";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 import { api, money } from "@/lib/api";
 
 type Quote = { id: string; number: string; campaignName: string; status: string; issueDate: string; expiryDate: string; currency: string; client: string; company?: string; total: number };
@@ -29,7 +30,8 @@ const csvCell = (value: unknown) => {
 };
 
 export default function Quotations() {
-  const router = useRouter(), { toast } = useToast();
+  const router = useRouter(), { toast } = useToast(), confirm = useConfirm();
+  const [selected, setSelected] = useState<string[]>([]);
   const [input, setInput] = useState(""), [query, setQuery] = useState(""), [status, setStatus] = useState(""), [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1), [clientId, setClientId] = useState(""), [clientName, setClientName] = useState("");
   const [data, setData] = useState<Page>({ items: [], total: 0 }), [ready, setReady] = useState(false), [loading, setLoading] = useState(true), [error, setError] = useState(""), [busy, setBusy] = useState("");
@@ -54,7 +56,7 @@ export default function Quotations() {
     let current = true;
     setLoading(true);
     api<Page>("/quotations?" + params(page, PAGE_SIZE))
-      .then(d => { if (current) { setData(d); setError(""); } })
+      .then(d => { if (current) { setData(d); setError(""); setSelected([]); } })
       .catch(e => { if (current) setError(e instanceof Error ? e.message : "Could not load quotations."); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
@@ -69,6 +71,15 @@ export default function Quotations() {
     setBusy(q.id);
     try { const copy = await api<{ id: string }>("/quotations/" + q.id + "/duplicate", { method: "POST" }); toast("Duplicated as a new draft."); router.push("/quotations/new/?draft=" + copy.id); }
     catch (e) { toast(e instanceof Error ? e.message : "Could not duplicate.", "error"); setBusy(""); }
+  }
+
+  async function removeSelected() {
+    const n = selected.length;
+    if (!await confirm({ title: `Delete ${n} quotation${n === 1 ? "" : "s"}?`, message: "They are permanently deleted, including their email history. This cannot be undone.", confirmLabel: `Delete ${n}`, tone: "danger" })) return;
+    setBusy("delete");
+    try { await api("/quotations/bulk-delete", { method: "POST", body: JSON.stringify({ ids: selected }) }); setSelected([]); setPage(1); load(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not delete."); }
+    finally { setBusy(""); }
   }
 
   async function exportCsv() {
@@ -109,9 +120,11 @@ export default function Quotations() {
       {loading && !data.items.length ? <div className="skeleton-list" role="status" aria-label="Loading quotations"><i /><i /><i /><i /></div>
         : data.items.length ? <>
           <p className="result-count" role="status">{data.total} quotation{data.total === 1 ? "" : "s"}{filtersOn ? " match your filters" : ""}{loading ? " · updating…" : ""}</p>
+          {selected.length > 0 && <div className="bulk-bar" role="region" aria-label="Bulk actions"><b>{selected.length} selected</b><button className="button secondary small danger" disabled={!!busy} onClick={removeSelected}>{busy === "delete" ? "Deleting…" : "Delete selected"}</button><button className="link-button" onClick={() => setSelected([])}>Clear selection</button></div>}
           <div className="table-wrap"><table className="table data-table">
-            <thead><tr><th>Quotation</th><th>Client</th><th>Status</th><th className="num">Amount</th><th>Valid until</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th style={{ width: 34 }}><input type="checkbox" className="check" aria-label="Select all on this page" checked={selected.length === data.items.length} onChange={e => setSelected(e.target.checked ? data.items.map(i => i.id) : [])} /></th><th>Quotation</th><th>Client</th><th>Status</th><th className="num">Amount</th><th>Valid until</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{data.items.map(q => { const hint = expiryHint(q); return <tr key={q.id}>
+              <td><input type="checkbox" className="check" aria-label={"Select " + q.number} checked={selected.includes(q.id)} onChange={e => setSelected(s => e.target.checked ? [...s, q.id] : s.filter(i => i !== q.id))} /></td>
               <td><Link className="row-link" href={"/quotations/view/?id=" + q.id}><b>{q.campaignName}</b></Link><br /><span className="muted mono">{q.number}</span></td>
               <td>{q.company || q.client}{q.company && <><br /><span className="muted">{q.client}</span></>}</td>
               <td><StatusBadge status={q.status} /></td>

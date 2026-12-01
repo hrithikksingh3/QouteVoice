@@ -25,6 +25,11 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     headers.set("Content-Type", "application/json");
   headers.set("X-QuoteVoice-Request", "1");
   const perform = () => fetch(API + path, { ...init, headers, credentials: CREDENTIALS, cache: "no-store" });
+  // Every create/update/delete announces its outcome so the app can show a toast (see ToastProvider + lib/notify.ts).
+  const method = (init.method ?? "GET").toUpperCase();
+  const announce = (detail: { ok: boolean; message?: string }) => {
+    if (method !== "GET" && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("quotevoice:mutation", { detail: { method, path, ...detail } }));
+  };
   let response: Response;
   try {
     response = await perform();
@@ -32,16 +37,22 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
       if (await refreshSession()) response = await perform();
     }
   } catch {
-    throw new ApiError(503, path);
+    const offline = new ApiError(503, path);
+    announce({ ok: false, message: offline.message });
+    throw offline;
   }
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith("/auth/") && typeof window !== "undefined")
       window.dispatchEvent(new Event("quotevoice:session-ended"));
     // Never display a provider response, exception text, URL, or stack trace.
     // Only the machine-readable code is used; the server message is never displayed verbatim.
-    const code = await response.json().then((b: { error?: { code?: string } }) => b?.error?.code).catch(() => undefined);
-    throw new ApiError(response.status, path, code);
+    const body = await response.json().catch(() => undefined) as { error?: { code?: string; details?: Record<string, number | string> } } | undefined;
+    const failure = new ApiError(response.status, path, body?.error?.code, body?.error?.details);
+    // A 409 that asks for confirmation (client with quotations, service in packages) is a question, not a failure.
+    if (!["CLIENT_HAS_QUOTATIONS", "SERVICE_IN_USE"].includes(failure.code ?? "") && !(response.status === 401 && path.startsWith("/auth/") && path !== "/auth/login")) announce({ ok: false, message: failure.message });
+    throw failure;
   }
+  announce({ ok: true });
   return response;
 }
 
@@ -56,8 +67,8 @@ export async function apiForm<T>(path: string, form: FormData, method = "POST"):
 export async function apiFile(path: string, method = "GET"): Promise<Blob> {
   return (await request(path, { method })).blob();
 }
-export async function apiBlob(path: string): Promise<Blob> {
-  return (await request(path, { method: "POST" })).blob();
+export async function apiBlob(path: string, body?: unknown): Promise<Blob> {
+  return (await request(path, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).blob();
 }
 export const money = (value: number, currency = "INR") =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);

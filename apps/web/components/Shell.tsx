@@ -11,7 +11,7 @@ const links = [
   ["/dashboard", "Overview", "◫"], ["/quotations", "Quotations", "▤"],
   ["/clients", "Clients", "♧"], ["/packages", "Packages", "◇"], ["/settings", "Settings", "⚙"]
 ] as const;
-type Account = { displayName: string; email: string };
+type Account = { displayName: string; email: string; isAdmin?: boolean };
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -51,7 +51,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <aside className="sidebar">
       <Brand />
       <p className="nav-label">YOUR WORKSPACE</p>
-      <nav className="nav" aria-label="Main navigation">{links.map(([href, label, icon]) => {
+      <nav className="nav" aria-label="Main navigation">{[...links, ...(account.isAdmin ? [["/admin", "Admin", "★"] as const] : [])].map(([href, label, icon]) => {
         const active = path === href || (href === "/quotations" && path.startsWith("/quotations"));
         return <Link className={active ? "active" : ""} aria-current={active ? "page" : undefined} href={href} key={href}><span aria-hidden="true" className="nav-icon">{icon}</span>{label}</Link>;
       })}</nav>

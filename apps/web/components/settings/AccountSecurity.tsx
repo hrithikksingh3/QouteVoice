@@ -6,7 +6,9 @@ import { breachCount } from "@/lib/breach";
 import { deriveAuthKey } from "@/lib/kdf";
 import { PasswordMeter } from "@/components/PasswordMeter";
 import { useToast } from "@/components/ToastProvider";
+import { useConfirm } from "@/components/ConfirmProvider";
 
+type Storage = { clients: number; services: number; packages: number; quotations: number; archivedTotal: number };
 type Activity = { activeSessions: number; events: { type: string; createdAt: string }[] };
 const LABELS: Record<string, string> = {
   USER_REGISTERED: "Account created", LOGIN_SUCCESS: "Signed in", LOGIN_FAILED: "Failed sign-in attempt", PASSWORD_CHANGED: "Password changed",
@@ -19,13 +21,14 @@ const LABELS: Record<string, string> = {
 const label = (type: string) => LABELS[type] || type.replaceAll("_", " ").toLowerCase().replace(/^./, c => c.toUpperCase());
 
 export function AccountSecurity() {
-  const router = useRouter(), { toast } = useToast();
+  const router = useRouter(), { toast } = useToast(), confirm = useConfirm();
+  const [storage, setStorage] = useState<Storage>();
   const [me, setMe] = useState<{ email: string; emailVerified: boolean }>(), [activity, setActivity] = useState<Activity>();
   const [current, setCurrent] = useState(""), [next, setNext] = useState(""), [again, setAgain] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [confirmText, setConfirmText] = useState(""), [deletePassword, setDeletePassword] = useState("");
 
   const refresh = () => api<Activity>("/account/activity").then(setActivity).catch(() => undefined);
-  useEffect(() => { api<{ email: string; emailVerified: boolean }>("/auth/me").then(setMe).catch(() => undefined); void refresh(); }, []);
+  useEffect(() => { api<{ email: string; emailVerified: boolean }>("/auth/me").then(setMe).catch(() => undefined); void refresh(); api<Storage>("/account/storage").then(setStorage).catch(() => undefined); }, []);
 
   async function run(name: string, work: () => Promise<void>) {
     if (busy) return;
@@ -44,7 +47,7 @@ export function AccountSecurity() {
   }); };
 
   const signOutEverywhere = () => run("sessions", async () => {
-    if (!window.confirm("Sign out of every device, including this one?")) return;
+    if (!await confirm({ title: "Sign out everywhere?", message: "You will be signed out of every device, including this one.", confirmLabel: "Sign out all devices", tone: "danger" })) return;
     await api("/account/logout-all", { method: "POST" }); router.replace("/login");
   });
 
@@ -80,6 +83,12 @@ export function AccountSecurity() {
     <section className="card stack settings-form"><div><h2>Devices &amp; activity</h2><p className="muted">{activity ? `${activity.activeSessions} active sign-in${activity.activeSessions === 1 ? "" : "s"}.` : "Loading…"} If something looks unfamiliar, sign out everywhere and change your password.</p></div>
       <div><button className="button secondary" disabled={!!busy} onClick={signOutEverywhere}>Sign out of all devices</button></div>
       {activity?.events.length ? <ul className="activity-list" aria-label="Recent activity">{activity.events.slice(0, 12).map((ev, i) => <li key={i}><span>{label(ev.type)}</span><time dateTime={ev.createdAt}>{new Date(ev.createdAt).toLocaleString()}</time></li>)}</ul> : null}
+    </section>
+
+    <section className="card stack settings-form"><div><h2>Storage</h2><p className="muted">QuoteVoice runs on a small free database, so deleting things you no longer need keeps everything fast for everyone.</p></div>
+      {storage ? <div className="kpis"><div className="kpi"><div className="kpi-label">Clients</div><div className="kpi-value">{storage.clients}</div></div><div className="kpi"><div className="kpi-label">Services</div><div className="kpi-value">{storage.services}</div></div><div className="kpi"><div className="kpi-label">Packages</div><div className="kpi-value">{storage.packages}</div></div><div className="kpi"><div className="kpi-label">Quotations</div><div className="kpi-value">{storage.quotations}</div></div></div> : <p className="muted">Loading…</p>}
+      {storage && storage.archivedTotal > 0 && <div className="warn-banner"><span>{storage.archivedTotal} old archived item{storage.archivedTotal === 1 ? "" : "s"} from an earlier version are still stored.</span>
+        <button className="button secondary" disabled={!!busy} onClick={() => run("purge", async () => { if (!await confirm({ title: "Permanently remove archived items?", message: "This deletes " + storage.archivedTotal + " archived item(s) for good. They no longer appear anywhere in the app.", confirmLabel: "Remove permanently", tone: "danger" })) return; await api("/account/purge-archived", { method: "POST" }); setStorage(await api<Storage>("/account/storage")); })}>Remove them</button></div>}
     </section>
 
     <section className="card stack settings-form"><div><h2>Your data</h2><p className="muted">Download everything QuoteVoice stores about you (profile, clients, services, packages, quotations, activity) as one JSON file.</p></div>

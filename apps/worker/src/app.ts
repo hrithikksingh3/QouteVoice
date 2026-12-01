@@ -11,6 +11,7 @@ import { catalog } from "./routes/catalog";
 import { quotations } from "./routes/quotations";
 import { dashboard } from "./routes/dashboard";
 import { account } from "./routes/account";
+import { admin } from "./routes/admin";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /**
@@ -18,7 +19,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
  * forgotten here is protected, not exposed (tests enumerate all routes to prove it).
  */
 export const PUBLIC_ROUTES = [
-  /^\/api\/v1\/auth\/(register|login|refresh|logout|forgot-password|reset-password|verify-email)$/,
+  /^\/api\/v1\/auth\/(register|login|refresh|logout|forgot-password|reset-password|verify-email|signup-config)$/,
   /^\/api\/v1\/files\/[0-9a-f]{32}$/,
   /^\/api\/v1\/health$/,
 ];
@@ -84,6 +85,7 @@ export function createApp() {
   app.route("/api/v1/auth", auth);
   app.route("/api/v1/dashboard", dashboard);
   app.route("/api/v1/account", account);
+  app.route("/api/v1/admin", admin);
   app.route("/api/v1/quotations", quotations);
   app.route("/api/v1", catalog);
 
@@ -104,7 +106,7 @@ export function createApp() {
     if (!known || error.status >= 500) console.warn(`Request failed. requestId=${c.var.requestId} type=${error.constructor.name}`);
     const status = (known ? error.status : 500) as 400;
     return c.json({ success: false, error: known
-      ? { code: error.code, message: error.message }
+      ? { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) }
       : { code: "INTERNAL_ERROR", message: "Something went wrong. Please try again shortly." }, requestId: c.var.requestId }, status);
   });
   return app;

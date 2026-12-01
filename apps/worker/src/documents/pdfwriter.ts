@@ -79,6 +79,11 @@ export class PdfPage {
   text(value: string, x: number, y: number, size: number, c: Rgb, bold = false) {
     this.ops.push(`BT /${bold ? "F2" : "F1"} ${num(size)} Tf ${color(c)} rg ${num(x)} ${num(y)} Td (${pdfString(value)}) Tj ET`);
   }
+  /** Text rotated counter-clockwise by `degrees` around its start point (used for watermarks). */
+  textRotated(value: string, x: number, y: number, size: number, c: Rgb, degrees: number, bold = false) {
+    const r = (degrees * Math.PI) / 180, cos = Math.cos(r).toFixed(4), sin = Math.sin(r).toFixed(4), negSin = (-Math.sin(r)).toFixed(4);
+    this.ops.push(`BT /${bold ? "F2" : "F1"} ${num(size)} Tf ${color(c)} rg ${cos} ${sin} ${negSin} ${cos} ${num(x)} ${num(y)} Tm (${pdfString(value)}) Tj ET`);
+  }
   rect(x: number, y: number, w: number, h: number, c: Rgb) { this.ops.push(`${color(c)} rg ${num(x)} ${num(y)} ${num(w)} ${num(h)} re f`); }
   line(x1: number, y1: number, x2: number, y2: number, thickness: number, c: Rgb) {
     this.ops.push(`${color(c)} RG ${num(thickness)} w ${num(x1)} ${num(y1)} m ${num(x2)} ${num(y2)} l S`);

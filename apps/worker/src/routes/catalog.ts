@@ -3,7 +3,8 @@ import { type AppEnv, type Ctx, body, likePattern, pageParams, uuidParam } from 
 import { auditQuery, camelDeep, compact, insertMany, type Query } from "../db";
 import { HttpError, conflict, notFound, validation } from "../errors";
 import { clientSchema, deliverableSchema, packageSchema, platformSchema, profileSchema, socialProfileSchema } from "../schemas";
-import { MAX_IMAGE_BYTES } from "../storage";
+import { MAX_IMAGE_BYTES, fileIdFromUrl } from "../storage";
+import { enforceQuota } from "../limits";
 import { STARTER_SERVICES } from "../starter";
 
 export const catalog = new Hono<AppEnv>();
@@ -32,6 +33,8 @@ const PROFILE_OPTIONAL: Record<string, string> = {
   contactEmail: "ContactEmail", defaultTaxRate: "DefaultTaxRate", defaultValidityDays: "DefaultValidityDays", defaultNotes: "DefaultNotes",
   paymentInstructions: "PaymentInstructions", pdfFooterNote: "PdfFooterNote", showAmountInWords: "ShowAmountInWords",
   showSignatureLine: "ShowSignatureLine", emailSubjectTemplate: "EmailSubjectTemplate", emailMessageTemplate: "EmailMessageTemplate", numberStyle: "NumberStyle",
+  pdfTemplate: "PdfTemplate", pdfTitle: "PdfTitle", pdfPaper: "PdfPaper", pdfDensity: "PdfDensity", pdfDateFormat: "PdfDateFormat", pdfCurrencyStyle: "PdfCurrencyStyle",
+  pdfShowLineNumbers: "PdfShowLineNumbers", pdfShowPlatformTags: "PdfShowPlatformTags", pdfLogoPosition: "PdfLogoPosition", pdfLogoSize: "PdfLogoSize", pdfWatermarkStatus: "PdfWatermarkStatus",
 };
 
 catalog.put("/profile", async c => {
@@ -54,11 +57,14 @@ catalog.put("/profile", async c => {
 catalog.post("/profile/logo", async c => {
   const { bytes, type } = await readLogo(c);
   const stored = await c.var.deps.files.storeImage(bytes, type, c.var.userId);
+  const [previous] = await c.var.deps.db.query<{ LogoUrl: string | null }>(`SELECT "LogoUrl" FROM "Profiles" WHERE "UserId"=$1`, [c.var.userId]);
   const [, rows] = await c.var.deps.db.batch([
     { text: `UPDATE "Profiles" SET "LogoUrl"=$2,"UpdatedAt"=now() WHERE "UserId"=$1`, params: [c.var.userId, stored.url] },
     { text: PROFILE, params: [c.var.userId] },
     auditQuery(c.var.userId, "PROFILE_LOGO_UPDATED", "CreatorProfile"),
   ]);
+  const oldId = fileIdFromUrl(previous?.LogoUrl); // keep the free KV store tidy: the replaced logo is deleted
+  if (oldId) await c.var.deps.files.delete(oldId).catch(() => undefined);
   return c.json(camelDeep(rows[0].doc));
 });
 
@@ -83,6 +89,7 @@ catalog.get("/clients", async c => {
 
 catalog.post("/clients", async c => {
   const r = await body(c, clientSchema), id = crypto.randomUUID();
+  await enforceQuota(c, "clients");
   await c.var.deps.db.batch([
     { text: `INSERT INTO "Clients" ("Id","UserId","Name","Company","Email","Phone","Address","TaxInformation","Notes") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
       params: [id, c.var.userId, r.name, r.company, r.email, r.phone, r.address, r.taxInformation, r.notes] },
@@ -113,20 +120,32 @@ catalog.post("/clients/:id/logo", async c => {
   if (!(await getClient(c, id))) throw notFound();
   const { bytes, type } = await readLogo(c);
   const stored = await c.var.deps.files.storeImage(bytes, type, c.var.userId);
+  const [previous] = await c.var.deps.db.query<{ LogoUrl: string | null }>(`SELECT "LogoUrl" FROM "Clients" WHERE "Id"=$1 AND "UserId"=$2`, [id, c.var.userId]);
   await c.var.deps.db.batch([
     { text: `UPDATE "Clients" SET "LogoUrl"=$3,"UpdatedAt"=now() WHERE "Id"=$2 AND ${CLIENT_OWNED}`, params: [c.var.userId, id, stored.url] },
     auditQuery(c.var.userId, "CLIENT_LOGO_UPDATED", "Client", id),
   ]);
+  const oldId = fileIdFromUrl(previous?.LogoUrl);
+  if (oldId) await c.var.deps.files.delete(oldId).catch(() => undefined);
   return c.json(await getClient(c, id));
 });
 
+/** Permanent deletion (keeps the free database small). A client with quotations needs ?cascade=1. */
 catalog.delete("/clients/:id", async c => {
-  const id = uuidParam(c);
-  const [archived] = await c.var.deps.db.batch([
-    { text: `UPDATE "Clients" SET "DeletedAt"=now() WHERE "Id"=$2 AND ${CLIENT_OWNED} RETURNING "Id"`, params: [c.var.userId, id] },
-    auditQuery(c.var.userId, "CLIENT_ARCHIVED", "Client", id),
+  const id = uuidParam(c), u = c.var.userId, db = c.var.deps.db;
+  const [row] = await db.query<{ n: number; LogoUrl: string | null }>(
+    `SELECT (SELECT count(*)::int FROM "Quotations" q WHERE q."ClientId"=c."Id" AND q."DeletedAt" IS NULL) AS n, c."LogoUrl" FROM "Clients" c WHERE c."Id"=$2 AND c."UserId"=$1`, [u, id]);
+  if (!row) throw notFound();
+  if (row.n > 0 && c.req.query("cascade") !== "1")
+    throw new HttpError(409, "CLIENT_HAS_QUOTATIONS", `This client has ${row.n} quotation${row.n === 1 ? "" : "s"}.`, { quotations: row.n });
+  await db.batch([
+    { text: `DELETE FROM "EmailDeliveries" WHERE "QuotationId" IN (SELECT "Id" FROM "Quotations" WHERE "ClientId"=$2 AND "UserId"=$1)`, params: [u, id] },
+    { text: `DELETE FROM "Quotations" WHERE "ClientId"=$2 AND "UserId"=$1`, params: [u, id] },
+    { text: `DELETE FROM "Clients" WHERE "Id"=$2 AND "UserId"=$1`, params: [u, id] },
+    auditQuery(u, "CLIENT_DELETED", "Client", id),
   ]);
-  if (!archived.length) throw notFound();
+  const logoId = fileIdFromUrl(row.LogoUrl);
+  if (logoId) await c.var.deps.files.delete(logoId).catch(() => undefined);
   return c.body(null, 204);
 });
 
@@ -145,6 +164,7 @@ catalog.get("/deliverables", async c => {
 
 catalog.post("/deliverables", async c => {
   const r = await body(c, deliverableSchema), id = crypto.randomUUID();
+  await enforceQuota(c, "services");
   const [, rows] = await c.var.deps.db.batch([
     { text: `INSERT INTO "Deliverables" ("UserId","Id","Platform","Name","DefaultRate","Currency","Description","Active","DisplayOrder","DurationMinutes","RevisionCount","Notes")
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, params: deliverableParams(c.var.userId, id, r) },
@@ -166,6 +186,7 @@ catalog.post("/deliverables/starter", async c => {
       rows.push([crypto.randomUUID(), c.var.userId, platform, name, "0.00", profile?.Currency ?? "INR", false, p * 100 + i,
         "Suggested service: set your rate, then mark it active."]);
   }));
+  if (rows.length) await enforceQuota(c, "services", rows.length);
   const insert = insertMany("Deliverables", ["Id", "UserId", "Platform", "Name", "DefaultRate", "Currency", "Active", "DisplayOrder", "Notes"], rows);
   if (insert) await db.batch([insert, auditQuery(c.var.userId, "DELIVERABLES_STARTER_ADDED", "Deliverable")]);
   return c.json(doc(await db.query(DELIVERABLE(`ORDER BY "Platform","DisplayOrder"`), [c.var.userId])), insert ? 201 : 200);
@@ -183,11 +204,20 @@ catalog.put("/deliverables/:id", async c => {
   return c.json(camelDeep(rows[0].doc));
 });
 
+/** A service used in packages needs ?force=1 (it is then removed from those packages). */
 catalog.delete("/deliverables/:id", async c => {
-  const [archived] = await c.var.deps.db.batch([
-    { text: `UPDATE "Deliverables" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "DeletedAt" IS NULL RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
+  const id = uuidParam(c), u = c.var.userId, db = c.var.deps.db;
+  const [row] = await db.query<{ n: number }>(
+    `SELECT (SELECT count(DISTINCT i."ServicePackageId")::int FROM "PackageItem" i JOIN "Packages" p ON p."Id"=i."ServicePackageId" WHERE i."DeliverableId"=d."Id" AND p."DeletedAt" IS NULL) AS n
+     FROM "Deliverables" d WHERE d."Id"=$2 AND d."UserId"=$1`, [u, id]);
+  if (!row) throw notFound();
+  if (row.n > 0 && c.req.query("force") !== "1")
+    throw new HttpError(409, "SERVICE_IN_USE", `This service is used in ${row.n} package${row.n === 1 ? "" : "s"}.`, { packages: row.n });
+  await db.batch([
+    { text: `DELETE FROM "PackageItem" WHERE "DeliverableId"=$2 AND "ServicePackageId" IN (SELECT "Id" FROM "Packages" WHERE "UserId"=$1)`, params: [u, id] },
+    { text: `DELETE FROM "Deliverables" WHERE "Id"=$2 AND "UserId"=$1`, params: [u, id] },
+    auditQuery(u, "DELIVERABLE_DELETED", "Deliverable", id),
   ]);
-  if (!archived.length) throw notFound();
   return c.body(null, 204);
 });
 
@@ -228,6 +258,7 @@ catalog.get("/packages/:id", async c => {
 
 catalog.post("/packages", async c => {
   const r = await body(c, packageSchema), id = crypto.randomUUID();
+  await enforceQuota(c, "packages");
   const items = await buildPackage(c, r, id);
   await c.var.deps.db.batch([
     { text: `INSERT INTO "Packages" ("Id","UserId","Name","Description","CustomPrice","DiscountAmount","Active") VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -252,10 +283,12 @@ catalog.put("/packages/:id", async c => {
 });
 
 catalog.delete("/packages/:id", async c => {
-  const [archived] = await c.var.deps.db.batch([
-    { text: `UPDATE "Packages" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "DeletedAt" IS NULL RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
+  const id = uuidParam(c);
+  const [gone] = await c.var.deps.db.batch([
+    { text: `DELETE FROM "Packages" WHERE "Id"=$2 AND "UserId"=$1 RETURNING "Id"`, params: [c.var.userId, id] },
+    auditQuery(c.var.userId, "PACKAGE_DELETED", "ServicePackage", id),
   ]);
-  if (!archived.length) throw notFound();
+  if (!gone.length) throw notFound();
   return c.body(null, 204);
 });
 
@@ -275,6 +308,7 @@ catalog.get("/social-platforms", async c => {
 
 catalog.post("/social-platforms", async c => {
   const r = await body(c, platformSchema), id = crypto.randomUUID();
+  await enforceQuota(c, "platforms");
   if (isDefault(r.name)) throw conflict("This is already a built-in platform.");
   if ((await c.var.deps.db.query(`SELECT 1 FROM "SocialPlatforms" WHERE "UserId"=$1 AND "Name"=$2 AND "DeletedAt" IS NULL`, [c.var.userId, r.name])).length)
     throw conflict("Platform already exists.");
@@ -297,7 +331,7 @@ catalog.put("/social-platforms/:id", async c => {
 
 catalog.delete("/social-platforms/:id", async c => {
   const [gone] = await c.var.deps.db.batch([
-    { text: `UPDATE "SocialPlatforms" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "DeletedAt" IS NULL RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
+    { text: `DELETE FROM "SocialPlatforms" WHERE "Id"=$2 AND "UserId"=$1 RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
   ]);
   if (!gone.length) throw notFound();
   return c.body(null, 204);
@@ -312,7 +346,7 @@ catalog.post("/social-profiles", async c => {
   const [existing] = await db.query<{ Id: string }>(`SELECT "Id" FROM "SocialProfiles" WHERE "UserId"=$1 AND "Platform"=$2 AND "DeletedAt" IS NULL`, [c.var.userId, r.platform]);
   const id = existing?.Id ?? crypto.randomUUID();
   if (existing) await db.query(`UPDATE "SocialProfiles" SET "Handle"=$2,"Url"=$3,"UpdatedAt"=now() WHERE "Id"=$1`, [id, r.handle, r.url]);
-  else await db.query(`INSERT INTO "SocialProfiles" ("Id","UserId","Platform","Handle","Url") VALUES ($1,$2,$3,$4,$5)`, [id, c.var.userId, r.platform, r.handle, r.url]);
+  else { await enforceQuota(c, "socialProfiles"); await db.query(`INSERT INTO "SocialProfiles" ("Id","UserId","Platform","Handle","Url") VALUES ($1,$2,$3,$4,$5)`, [id, c.var.userId, r.platform, r.handle, r.url]); }
   return c.json(one(await db.query(SOCIAL + ` AND "Id"=$2`, [c.var.userId, id])));
 });
 
@@ -326,7 +360,7 @@ catalog.put("/social-profiles/:id", async c => {
 
 catalog.delete("/social-profiles/:id", async c => {
   const [gone] = await c.var.deps.db.batch([
-    { text: `UPDATE "SocialProfiles" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "DeletedAt" IS NULL RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
+    { text: `DELETE FROM "SocialProfiles" WHERE "Id"=$2 AND "UserId"=$1 RETURNING "Id"`, params: [c.var.userId, uuidParam(c)] },
   ]);
   if (!gone.length) throw notFound();
   return c.body(null, 204);

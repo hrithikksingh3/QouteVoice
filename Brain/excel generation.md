@@ -37,3 +37,6 @@ No logo image, no sheet protection (users may edit — the verified-total cell e
 
 ## 8. Interview angle
 "What is an xlsx?" (zip of XML) · "Why formulas not values?" (so the sheet stays live and auditable) · "How do you prevent formula injection?" (inline strings + apostrophe + escaping).
+
+## 9. Update 2026-12-01 — the "recover content" bug
+Excel showed *"We found a problem with some content"* because `workbook.xml` held a defined name for the print area built from the sheet name `Terms & Notes`; the raw `&` made the XML invalid. Fix: wrap the whole reference in `esc()` (and double any `'` in the sheet name), plus `cellStyles` and `dxfs` added to `styles.xml`. Lesson: **every string placed in XML must be escaped, including names and attributes**, not just cell text. `test/xlsx.test.ts` (devDependency `fast-xml-parser`) runs `XMLValidator.validate` on every part, so invalid XML fails CI. `dev/make-xlsx.ts` writes a sample file for opening by hand.

@@ -56,7 +56,8 @@ const stylesXml = (brand: string) => `<?xml version="1.0" encoding="UTF-8" stand
 <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
 <xf numFmtId="164" fontId="2" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
-</cellXfs></styleSheet>`;
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="0"/></styleSheet>`;
 
 export interface XlsxModel { quote: any; profile: any; totals: Totals }
 
@@ -106,7 +107,8 @@ export function buildXlsx({ quote: q, profile: p, totals: t }: XlsxModel): Uint8
   // Print areas, one per sheet.
   const printAreas = sheets.map((s, i) => {
     const last = Math.max(1, s.rows.length), cols = colName(Math.max(0, ...s.rows.map(r => r.length - 1)));
-    return `<definedName name="_xlnm.Print_Area" localSheetId="${i}">'${s.name.replace(/'/g, "''")}'!$A$1:$${cols}$${last}</definedName>`;
+    // The sheet name sits inside XML text, so & < > must be escaped here too ("Terms & Conditions").
+    return `<definedName name="_xlnm.Print_Area" localSheetId="${i}">${esc(`'${s.name.replace(/'/g, "''")}'`)}!$A$1:$${cols}$${last}</definedName>`;
   }).join("");
 
   const files: Record<string, Uint8Array> = {

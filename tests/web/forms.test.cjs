@@ -14,6 +14,7 @@ function component(file,api,runtime={}){
     const exports={};cache.set(filename,exports);
     const customRequire=id=>{
       if(id==='@/lib/api')return {api,money:(v,c='INR')=>c+' '+v};
+      if(id==='@/components/ConfirmProvider')return {useConfirm:()=>async()=>true,ConfirmProvider:({children})=>children};
       if(id==='@/components/Shell')return {Shell:({children})=>React.createElement('main',null,children)};
       if(id==='@/components/EditorDialog')return {EditorDialog:({children})=>React.createElement('section',null,children)};
       if(id==='next/link')return ({children,...props})=>React.createElement('a',props,children);
@@ -53,11 +54,11 @@ test('service editor provides platform and deliverable suggestions for an empty 
   assert.ok(view.root.findByType('datalist').findAllByType('option').some(o=>o.props.value==='Short'));
   await act(async()=>view.unmount());
 });
-test('client directory exposes working edit and archive actions',async()=>{
+test('client directory exposes working edit and delete actions',async()=>{
   const calls=[];let rows=[client];const {default:Clients}=component('app/clients/page.tsx',async(p,o)=>{calls.push([p,o]);if(o?.method==='DELETE'){rows=[];return}return {items:rows,total:rows.length}});
   let view;await act(async()=>{view=create(React.createElement(Clients))});
   const button=text=>view.root.findAllByType('button').find(b=>b.children.join('')===text);
-  assert.ok(button('Edit'));await act(async()=>button('Archive').props.onClick());
+  assert.ok(button('Edit'));await act(async()=>button('Delete').props.onClick());
   assert.ok(calls.some(([p,o])=>p==='/clients/client-1'&&o?.method==='DELETE'));
   assert.ok(button('Add your first client'));await act(async()=>view.unmount());
 });

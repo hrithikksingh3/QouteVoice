@@ -46,3 +46,13 @@
 - *Secret saved as an empty string* (interactive prompt on Windows) → **set secrets by piping** and verify with `/health/ready`.
 - *Value with `<` `>` in `cmd`* → quote the whole assignment: `set "RESEND_FROM=Name <a@b.c>"`.
 - *Old `.env` with real credentials from the previous stack* → delete it and rotate those credentials; the app no longer reads a root `.env`.
+
+## Added 2026-12-01
+| Name | Where | Purpose |
+|---|---|---|
+| `ADMIN_EMAILS` | **secret** (`wrangler secret put`) | comma-separated owner emails allowed to open `/admin` (must be verified) |
+| `SIGNUP_MODE` | `[vars]` | `open` (default) / `invite` / `closed`; the Admin page overrides it |
+| `MAX_USERS` | `[vars]` | cap on total users, `0` = none; overridden by the Admin page |
+| `QUOTA_CLIENTS`, `QUOTA_SERVICES`, `QUOTA_PACKAGES`, `QUOTA_QUOTATIONS`, `QUOTA_PLATFORMS`, `QUOTA_SOCIAL_PROFILES` | `[vars]` | per-account limits (defaults 500/300/100/3000/50/30) |
+
+`ALLOWED_ORIGINS` now lists the Render URL **and** both custom-domain spellings (`https://quotevoice.codersvoice.me`, `https://qoutevoice.codersvoice.me`). Extra origins cost nothing; unknown ones are still refused.

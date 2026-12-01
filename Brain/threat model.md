@@ -62,3 +62,15 @@ No MFA yet · no WAF on the free plan · in-memory per-user limiter is per-insta
 
 ## 6. Review triggers
 Re-read this page whenever you add: a public route, file handling, a third-party call, a new secret, a new place that renders user text.
+
+## 7. Added 2026-12-01
+| Threat | Control | Test |
+|---|---|---|
+| Bot mass-registration fills the 512 MB DB | closed/invite mode, `MAX_USERS`, disposable block, Turnstile, rate limits, quotas, unverified-account cleanup | `admin.test.ts`, `api.test.ts` |
+| Spam relay through "send quotation" | verified email required + Resend limits + per-user rate limit | `api.test.ts` |
+| Someone claims the owner's email to get admin | admin needs `ADMIN_EMAILS` **and** a verified email; others get 404 | `admin.test.ts` |
+| Disabled/abusive user keeps working | `DisabledAt` checked per request, sessions revoked | `admin.test.ts` |
+| Accidental data loss from hard delete | confirmation dialogs, `cascade`/`force` flags needed for dependent data | `api.test.ts` |
+| Malformed Excel from untrusted names | XML escaping + validity test over all parts | `xlsx.test.ts` |
+
+Residual: hard deletes cannot be undone (by design); mitigate with *Download my data*.

@@ -97,3 +97,13 @@ Render documents rewrites to public URLs but not cookie forwarding. If login suc
 | `DATABASE_URL` saved empty | `/health/ready` 503, log "not a valid URL" | set by pipe |
 | `ALLOWED_ORIGINS` wrong | 403 "could not be verified" | exact origin, no trailing slash |
 | Resend recipient `example.com` | 422 | use a real address |
+
+## Part F — Custom domain on Render (`quotevoice.codersvoice.me`)
+The API already accepts the domain (`ALLOWED_ORIGINS` in `wrangler.toml` includes both spellings; deploy the Worker once so it is live).
+1. Render → your static site → **Settings → Custom Domains → Add** `quotevoice.codersvoice.me`.
+2. At your DNS provider add a **CNAME**: name `quotevoice`, value `quotevoice.onrender.com` (Render shows the exact target). Wait for "Verified" and the free TLS certificate.
+3. Change `WEB_ORIGIN` in `wrangler.toml` to the new origin so email links (reset, verify) point to it, then `npm run deploy:worker`.
+4. Nothing else changes: the browser still calls `/api/*` on the **same site**, Render rewrites to the Worker, so cookies stay **first-party** (`SameSite=Strict` keeps working). Users sign in again on the new domain (cookies are per host).
+5. The other spelling (`qoutevoice…`) works the same if you choose it.
+
+Secret to set once for the new admin console: `echo you@example.com | npx wrangler secret put ADMIN_EMAILS`. Migration `0004` applies automatically on the first request.

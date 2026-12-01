@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { type AppEnv, type Ctx, body, likePattern, pageParams, uuidParam } from "../http";
 import { STATUS_NAMES, auditQuery, camelDeep, compact, insertMany, withStatusName, type Query } from "../db";
-import { conflict, notFound, validation } from "../errors";
+import { HttpError, conflict, notFound, validation } from "../errors";
+import { enforceQuota } from "../limits";
 import { calculate, round2, toCents, totalsFromSubtotals, type Totals } from "../money";
-import { quotationSchema, sendSchema, statusSchema, type QuotationInput } from "../schemas";
+import { previewSchema, quotationSchema, sendSchema, statusSchema, type QuotationInput } from "../schemas";
 import { sha256Hex } from "../security";
 import { fileIdFromUrl } from "../storage";
 import { buildPdf } from "../documents/pdf";
@@ -112,6 +113,35 @@ quotations.get("/", async c => {
   return c.json({ items, total: count[0].n, page, pageSize });
 });
 
+/** Renders a sample quotation with the user's design settings (optionally unsaved overrides) so changes can be previewed live. */
+quotations.post("/preview/pdf", async c => {
+  const { overrides } = await body(c, previewSchema);
+  const [row] = await c.var.deps.db.query(`SELECT to_jsonb(p.*) AS doc FROM "Profiles" p WHERE "UserId"=$1`, [c.var.userId]);
+  const saved = camelDeep(row?.doc) ?? {};
+  const profile = { ...saved, ...Object.fromEntries(Object.entries(overrides ?? {}).filter(([, v]) => v !== undefined)) };
+  const today = new Date(), inDays = (n: number) => new Date(today.getTime() + n * 86400_000).toISOString().slice(0, 10);
+  const items = [
+    { platform: "Instagram", name: "Reel", quantity: 2, unitRate: 15000, description: "30-second vertical video with one round of edits." },
+    { platform: "Instagram", name: "Story set", quantity: 3, unitRate: 4000, description: "Three frames with link sticker." },
+    { platform: "YouTube", name: "Product integration", quantity: 1, unitRate: 25000, description: "60-90 second dedicated segment." },
+  ];
+  const packages = [{ name: "Launch bundle", individualValue: 20000, finalPrice: 17500, description: "Bundled deliverables at a package rate." }];
+  const taxRate = Number(profile.defaultTaxRate) || 18;
+  const quote = {
+    number: `${profile.quotationPrefix || "QV-Q"}-${today.getUTCFullYear()}-0001`, campaignName: "Summer Brand Collaboration", issueDate: inDays(0), expiryDate: inDays(Number(profile.defaultValidityDays) || 30),
+    currency: profile.currency || "INR", taxRate, status: "Draft", reference: "PO-2026-014",
+    terms: profile.defaultTerms || "Deliverables are subject to one round of revisions.\nUsage rights are limited to 3 months unless agreed otherwise.",
+    paymentTerms: profile.defaultPaymentTerms || "50% advance, balance within 15 days of delivery.", notes: profile.defaultNotes || "Thank you for the opportunity to collaborate.",
+    client: { name: "Priya Nair", company: "Acme Brands", email: "priya@acme.example", address: "12 MG Road, Bengaluru", taxInformation: "GSTIN 29ABCDE1234F1Z5" },
+    items, packages,
+  };
+  const totals = calculate(items, packages, 5000, taxRate, 0);
+  const logoId = fileIdFromUrl(profile.logoUrl);
+  const logo = logoId ? (await c.var.deps.files.read(logoId).catch(() => null)) ?? undefined : undefined;
+  const bytes = await buildPdf({ quote, profile, totals, creatorLogo: logo });
+  return new Response(bytes as unknown as BodyInit, { headers: { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="preview.pdf"', "Cache-Control": "no-store" } });
+});
+
 const calcSchema = z.object({
   items: z.array(z.object({ quantity: z.coerce.number(), unitRate: z.coerce.number() })).max(200),
   packages: z.array(z.object({ finalPrice: z.coerce.number() })).max(200),
@@ -137,13 +167,14 @@ quotations.get("/:id/history", async c => {
 
 quotations.post("/", async c => {
   const r = await body(c, quotationSchema);
+  await enforceQuota(c, "quotations");
   const totals = await validateRequest(c, r);
   const id = crypto.randomUUID(), number = await nextNumber(c);
   try {
     await c.var.deps.db.batch([
-      { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes")
-               VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14)`,
-        params: [id, c.var.userId, number, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes] },
+      { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes","Reference")
+               VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        params: [id, c.var.userId, number, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes, r.reference] },
       ...lineQueries(id, r.items, r.packages), audit(c, id, "QUOTATION_CREATED"),
     ]);
   } catch { throw conflict(); }
@@ -160,8 +191,8 @@ quotations.put("/:id", async c => {
   // The editor sends complete snapshots, so lines are replaced atomically; last valid save wins.
   await c.var.deps.db.batch([
     { text: `UPDATE "Quotations" SET "ClientId"=$3,"CampaignName"=$4,"IssueDate"=$5::date,"ExpiryDate"=$6::date,"Currency"=$7,"DiscountAmount"=$8,"TaxRate"=$9,
-             "AdjustmentAmount"=$10,"PaymentTerms"=$11,"Terms"=$12,"Notes"=$13,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status"=0 AND "DeletedAt" IS NULL`,
-      params: [c.var.userId, id, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes] },
+             "AdjustmentAmount"=$10,"PaymentTerms"=$11,"Terms"=$12,"Notes"=$13,"Reference"=$14,"UpdatedAt"=now() WHERE "Id"=$2 AND "UserId"=$1 AND "Status"=0 AND "DeletedAt" IS NULL`,
+      params: [c.var.userId, id, r.clientId, r.campaignName, r.issueDate, r.expiryDate, r.currency, money(r.discountAmount), money(r.taxRate), money(r.adjustmentAmount), r.paymentTerms, r.terms, r.notes, r.reference] },
     { text: `DELETE FROM "QuotationItem" WHERE "QuotationId"=$1`, params: [id] },
     { text: `DELETE FROM "QuotationPackage" WHERE "QuotationId"=$1`, params: [id] },
     ...lineQueries(id, r.items, r.packages), audit(c, id, "QUOTATION_UPDATED"),
@@ -186,13 +217,23 @@ quotations.post("/:id/status", async c => {
   return c.json({ status });
 });
 
+/** Permanent deletion of any owned quotation, whatever its status (the UI asks for confirmation). */
+const deletionQueries = (userId: string, ids: string[]): Query[] => [
+  { text: `DELETE FROM "EmailDeliveries" WHERE "QuotationId" = ANY($2::uuid[]) AND "QuotationId" IN (SELECT "Id" FROM "Quotations" WHERE "UserId"=$1)`, params: [userId, ids] },
+  { text: `DELETE FROM "Quotations" WHERE "Id" = ANY($2::uuid[]) AND "UserId"=$1 RETURNING "Id"`, params: [userId, ids] },
+];
+
+quotations.post("/bulk-delete", async c => {
+  const { ids } = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }));
+  const unique = [...new Set(ids.map(i => i.toLowerCase()))];
+  const [, removed] = await c.var.deps.db.batch([...deletionQueries(c.var.userId, unique), auditQuery(c.var.userId, "QUOTATIONS_BULK_DELETED", "Quotation")]);
+  return c.json({ deleted: removed.length });
+});
+
 quotations.delete("/:id", async c => {
-  const id = uuidParam(c), q = await mustFull(c, id);
-  if (!["Draft", "Cancelled"].includes(q.status)) throw conflict();
-  await c.var.deps.db.batch([
-    { text: `UPDATE "Quotations" SET "DeletedAt"=now() WHERE "Id"=$2 AND "UserId"=$1`, params: [c.var.userId, id] },
-    audit(c, id, "QUOTATION_DELETED"),
-  ]);
+  const id = uuidParam(c);
+  const [, removed] = await c.var.deps.db.batch([...deletionQueries(c.var.userId, [id]), audit(c, id, "QUOTATION_DELETED")]);
+  if (!removed.length) throw notFound();
   return c.body(null, 204);
 });
 
@@ -228,6 +269,11 @@ quotations.post("/:id/generate/:format", async c => {
 
 quotations.post("/:id/send", async c => {
   const id = uuidParam(c), r = await body(c, sendSchema), db = c.var.deps.db;
+  // Only people who proved they own an inbox can send e-mail through the platform (stops bots using it as a spam relay).
+  if (c.env.REQUIRE_VERIFIED_EMAIL !== "false") {
+    const [owner] = await db.query<{ EmailVerified: boolean }>(`SELECT "EmailVerified" FROM "Users" WHERE "Id"=$1`, [c.var.userId]);
+    if (!owner?.EmailVerified) throw new HttpError(403, "EMAIL_NOT_VERIFIED", "Please verify your email address before sending quotations.");
+  }
   const q = await mustFull(c, id);
   if (!["Draft", "Generated", "Sent"].includes(q.status)) throw conflict();
   // Scope provider keys to owner and quotation: never disclose another tenant's delivery.
@@ -265,13 +311,14 @@ quotations.post("/:id/send", async c => {
 
 quotations.post("/:id/duplicate", async c => {
   const id = uuidParam(c), source = await mustFull(c, id);
+  await enforceQuota(c, "quotations");
   const copyId = crypto.randomUUID(), number = await nextNumber(c);
   const day = new Date(); const expiry = new Date(day.getTime() + 30 * 86400_000);
   await c.var.deps.db.batch([
-    { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes")
-             VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14)`,
+    { text: `INSERT INTO "Quotations" ("Id","UserId","Number","ClientId","CampaignName","IssueDate","ExpiryDate","Currency","DiscountAmount","TaxRate","AdjustmentAmount","PaymentTerms","Terms","Notes","Reference")
+             VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,$8,$9,$10,$11,$12,$13,$14,$15)`,
       params: [copyId, c.var.userId, number, source.clientId, source.campaignName, day.toISOString().slice(0, 10), expiry.toISOString().slice(0, 10), source.currency,
-        money(source.discountAmount), money(source.taxRate), money(source.adjustmentAmount), source.paymentTerms, source.terms, source.notes] },
+        money(source.discountAmount), money(source.taxRate), money(source.adjustmentAmount), source.paymentTerms, source.terms, source.notes, source.reference ?? null] },
     ...lineQueries(copyId, source.items, source.packages), audit(c, copyId, "QUOTATION_CREATED"),
   ]);
   return c.json({ id: copyId, number }, 201);

@@ -126,3 +126,17 @@ Only drafts can be edited. Downloading never changes a Sent/Accepted quotation b
 | failed logins per account | 8 → locked 15 min | `Users` row |
 | change-password / delete-account | 5/min · 3/min | Postgres |
 | any signed-in request per user | 240/min | memory (best effort per instance) |
+
+## Added 2026-12-01
+| Route | Notes |
+|---|---|
+| `DELETE /clients/:id[?cascade=1]` | 409 `CLIENT_HAS_QUOTATIONS {quotations}` without cascade |
+| `DELETE /deliverables/:id[?force=1]` | 409 `SERVICE_IN_USE {packages}` without force |
+| `DELETE /packages/:id`, `/social-platforms/:id`, `/social-profiles/:id` | permanent |
+| `DELETE /quotations/:id`, `POST /quotations/bulk-delete` (up to 100 ids) | permanent, with email history |
+| `POST /quotations/preview/pdf` | sample PDF with optional unsaved design overrides |
+| `GET /account/storage`, `POST /account/purge-archived` | counts / remove legacy archived rows |
+| `GET /auth/signup-config` (public) | `{mode: open, invite, closed or full}` |
+| `/admin/overview`, `/admin/users`, `/admin/users/:id/disable` and `/enable`, `DELETE /admin/users/:id`, `/admin/settings`, `/admin/invites`, `/admin/cleanup` | owner only; non-admin gets 404 |
+
+New error codes: `QUOTA_EXCEEDED` (403, `details {limit, resource}`), `EMAIL_NOT_VERIFIED`, `SIGNUPS_CLOSED`, `SIGNUPS_FULL`, `INVITE_INVALID`, `DISPOSABLE_EMAIL`. Error bodies may carry `details`.

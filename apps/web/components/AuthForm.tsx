@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { deriveAuthKey } from "@/lib/kdf";
 import { breachCount } from "@/lib/breach";
@@ -20,6 +20,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [token, setToken] = useState(""), [resetKey, setResetKey] = useState(0);
+  const [invite, setInvite] = useState(""), [signup, setSignup] = useState<"open" | "invite" | "closed" | "full">("open");
+  useEffect(() => { // ask the server whether registration is open, invite-only, closed or full
+    if (!registering) return;
+    const code = new URLSearchParams(location.search).get("invite");
+    if (code) setInvite(code.slice(0, 64));
+    api<{ mode: "open" | "invite" | "closed" | "full" }>("/auth/signup-config").then(c => setSignup(c.mode)).catch(() => undefined);
+  }, [registering]);
+  const blocked = registering && (signup === "closed" || signup === "full");
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -32,7 +40,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       // Key stretching happens here, in the browser; the API never receives the password itself.
       const derived = await deriveAuthKey(email, password);
       await api("/auth/" + mode, { method: "POST", body: JSON.stringify({
-        email: email.trim(), password: derived, ...(token ? { turnstileToken: token } : {}), ...(registering ? { displayName: name.trim() } : {})
+        email: email.trim(), password: derived, ...(token ? { turnstileToken: token } : {}), ...(registering ? { displayName: name.trim(), ...(invite.trim() ? { inviteCode: invite.trim() } : {}) } : {})
       }) });
       // Remove tokens left by versions of the app that used browser storage.
       ["accessToken", "refreshToken", "userEmail"].forEach(key => sessionStorage.removeItem(key));
@@ -67,6 +75,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <p className="form-intro">{registering ? "Create your account, set your rates and turn a conversation into a clear proposal." : "Sign in to pick up where you left off. Your clients and quotations are right here."}</p>
         <form className="stack auth-form" onSubmit={submit} aria-busy={busy}>
           {error && <div className="error-notice" role="alert"><span aria-hidden="true">!</span><div>{error}</div></div>}
+          {blocked && <div className="warn-banner" role="status"><span>{signup === "closed" ? "Registration is currently closed." : "We have reached our current user limit."} Existing users can still sign in.</span></div>}
+          {registering && signup === "invite" && <label className="field">Invitation code<input required maxLength={64} autoComplete="off" placeholder="QV-XXXX-XXXX-XXXX" value={invite} onChange={e => setInvite(e.target.value)} disabled={busy} /><span className="field-hint">QuoteVoice is invite-only right now. Ask the owner for a code.</span></label>}
           {registering && <label className="field">Your name<input required minLength={1} maxLength={120} autoComplete="name" placeholder="How should we call you?" value={name} onChange={e => setName(e.target.value)} disabled={busy} /></label>}
           <label className="field">Email address<input required maxLength={254} type="email" autoComplete="email" placeholder="you@yourstudio.com" value={email} onChange={e => setEmail(e.target.value)} disabled={busy} /></label>
           <label className="field">Password
@@ -76,7 +86,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             {registering && <><PasswordMeter value={password} /><span className="field-hint">Use at least 12 characters. A memorable phrase works well. We check it against known breaches without sending the password anywhere.</span></>}
           </label>
           <Turnstile onToken={setToken} resetKey={resetKey} />
-          <button className="button auth-submit" disabled={busy} type="submit">{busy ? <><span className="spinner" /> {registering ? "Creating your account…" : "Signing in…"}</> : <>{registering ? "Create your account" : "Sign in"} <span aria-hidden="true">→</span></>}</button>
+          <button className="button auth-submit" disabled={busy || blocked} type="submit">{busy ? <><span className="spinner" /> {registering ? "Creating your account…" : "Signing in…"}</> : <>{registering ? "Create your account" : "Sign in"} <span aria-hidden="true">→</span></>}</button>
           {!registering && <Link href="/forgot-password">Forgot your password?</Link>}
         </form>
         <p className="auth-assurance"><span aria-hidden="true">◇</span> Your workspace. Your rates. Your way.</p>

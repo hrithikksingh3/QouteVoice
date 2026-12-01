@@ -67,3 +67,9 @@ Real `<label>`s, `role="search"` on the search form, `aria-live` for the strengt
 
 ## 9. Testing
 `tests/web/forms.test.cjs` renders real components with a fake API (react-test-renderer) and also contains two **guard tests**: every `href`/`router.push` must point at an existing page, and API paths must never end with a slash. `kdf.test.cjs` pins the key-derivation vector shared with the backend tests.
+
+## Added 2026-12-01 — feedback layer
+- **Toasts**: `api.ts` fires a `quotevoice:mutation` event for every non-GET call (success or failure). `ToastProvider` listens, maps it to a friendly sentence with `lib/notify.ts` (`describeMutation`; `null` = silent for autosave/pricing), waits 450 ms and drops it if a screen already called `toast()` itself (no doubles). Top-right, 5 s, countdown bar, dismissible, `aria-live`.
+- **Confirmations**: `ConfirmProvider` / `useConfirm()` returns a Promise of boolean from a native `<dialog>` (focus trap, Esc cancels). Used for every delete; without a provider (tests) it falls back to `window.confirm`.
+- **Errors**: `ApiError(status, path, code, details)`; `lib/errors.ts` turns codes (`QUOTA_EXCEEDED`, `CLIENT_HAS_QUOTATIONS`, `SERVICE_IN_USE`, `SIGNUPS_CLOSED`, …) into friendly text. The two "needs confirmation" 409s do not toast; the page asks and retries with `?cascade=1` / `?force=1`.
+- New: `/admin` page, invite field on register (reads `/auth/signup-config`), quotation list checkboxes + bulk delete, PDF template picker with SVG thumbnails.

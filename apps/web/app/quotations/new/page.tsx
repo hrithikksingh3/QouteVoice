@@ -13,7 +13,7 @@ type Deliverable={id:string;platform:string;name:string;defaultRate:number;curre
 type Package={id:string;name:string;description?:string;individualValue:number;finalPrice:number;active:boolean;currency:string};
 type Item={platform:string;name:string;quantity:number;unitRate:number};
 type Bundle={name:string;description?:string;individualValue:number;finalPrice:number};
-type Draft={clientId:string;campaignName:string;issueDate:string;expiryDate:string;currency:string;discountAmount:number;taxRate:number;adjustmentAmount:number;paymentTerms:string;terms:string;notes:string;items:Item[];packages:Bundle[]};
+type Draft={clientId:string;campaignName:string;issueDate:string;expiryDate:string;currency:string;discountAmount:number;taxRate:number;adjustmentAmount:number;paymentTerms:string;terms:string;notes:string;reference?:string|null;items:Item[];packages:Bundle[]};
 type Totals={subtotal:number;discount:number;adjustment:number;tax:number;total:number};
 const today=()=>new Date().toISOString().slice(0,10);
 const initial:Draft={clientId:"",campaignName:"",issueDate:today(),expiryDate:new Date(Date.now()+30*864e5).toISOString().slice(0,10),currency:"INR",discountAmount:0,taxRate:0,adjustmentAmount:0,paymentTerms:"",terms:"",notes:"",items:[],packages:[]};
@@ -95,6 +95,7 @@ export default function NewQuote(){
       <div className="card"><h2>01 · Client & campaign</h2><div className="form-grid">
         <label className="field">Client<select value={draft.clientId} onChange={e=>set("clientId",e.target.value)}><option value="">Choose a client</option>{clients.map(c=><option key={c.id} value={c.id}>{c.company||c.name}</option>)}</select></label>
         <label className="field">Campaign name<input maxLength={180} value={draft.campaignName} onChange={e=>set("campaignName",e.target.value)} placeholder="Your next collaboration"/></label>
+        <label className="field">Your reference / PO number (optional)<input maxLength={60} value={draft.reference||""} onChange={e=>set("reference",e.target.value)} placeholder="e.g. PO-2026-014"/></label>
         <label className="field">Issue date<input type="date" value={draft.issueDate} onChange={e=>set("issueDate",e.target.value)}/></label>
         <label className="field">Valid until<input type="date" min={draft.issueDate} value={draft.expiryDate} onChange={e=>set("expiryDate",e.target.value)}/></label>
         <label className="field">Currency<select disabled={draft.items.length+draft.packages.length>0} value={draft.currency} onChange={e=>set("currency",e.target.value)}>{Array.from(new Set([draft.currency,"INR","USD","EUR","GBP","JPY","AED"])).map(c=><option key={c}>{c}</option>)}</select></label>

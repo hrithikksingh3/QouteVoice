@@ -30,7 +30,7 @@ describe("health", () => {
 
 describe("authentication", () => {
   it("registers, signs in, and exposes the account", async () => {
-    const { s, email } = await t.register("Asha");
+    const { s, email } = await t.register("Asha", { verified: false });
     const me = (await s.json("GET", "/api/v1/auth/me")).body;
     expect(me).toMatchObject({ email, displayName: "Asha", emailVerified: false });
     const profile = (await s.json("GET", "/api/v1/profile")).body;
@@ -268,7 +268,7 @@ describe("catalog", () => {
     expect((await s.json("DELETE", `/api/v1/social-profiles/${sp.id}`)).status).toBe(204);
   });
 
-  it("paginates clients, archives instead of deleting, and audits changes", async () => {
+  it("paginates clients, deletes permanently, and audits it", async () => {
     const { s } = await t.register();
     for (let i = 0; i < 25; i++) await s.json("POST", "/api/v1/clients", { name: `Client ${String(i).padStart(2, "0")}` });
     const page2 = (await s.json("GET", "/api/v1/clients?page=2&pageSize=10")).body;
@@ -278,10 +278,9 @@ describe("catalog", () => {
     const id = page2.items[0].id;
     expect((await s.json("DELETE", `/api/v1/clients/${id}`)).status).toBe(204);
     expect((await s.json("GET", `/api/v1/clients/${id}`)).status).toBe(404);
-    const [row] = await t.db.query<{ DeletedAt: Date }>(`SELECT "DeletedAt" FROM "Clients" WHERE "Id"=$1`, [id]);
-    expect(row.DeletedAt).toBeTruthy(); // soft-deleted, still in the database
+    expect(await t.db.query(`SELECT 1 FROM "Clients" WHERE "Id"=$1`, [id])).toEqual([]); // really gone from the database
     const types = (await t.db.query<{ Type: string }>(`SELECT "Type" FROM "AuditEvents" WHERE "EntityId"=$1`, [id])).map(r => r.Type);
-    expect(types).toEqual(expect.arrayContaining(["CLIENT_ARCHIVED"]));
+    expect(types).toEqual(expect.arrayContaining(["CLIENT_DELETED"]));
   });
 });
 
@@ -361,7 +360,7 @@ describe("quotations", () => {
     expect(history).toEqual(expect.arrayContaining(["QUOTATION_CREATED", "QUOTATION_UPDATED"]));
   });
 
-  it("duplicates quotations and soft-deletes only drafts or cancelled ones", async () => {
+  it("duplicates quotations and permanently deletes any of them, with their lines and e-mail records", async () => {
     const { s, client } = await seeded();
     const q = (await s.json("POST", "/api/v1/quotations", quotationBody(client.id))).body;
     const copy = (await s.json("POST", `/api/v1/quotations/${q.id}/duplicate`)).body;
@@ -370,10 +369,20 @@ describe("quotations", () => {
     expect(copyFull.totals.total).toBe(53100);
     expect((await s.json("DELETE", `/api/v1/quotations/${copy.id}`)).status).toBe(204);
     expect((await s.json("GET", `/api/v1/quotations/${copy.id}`)).status).toBe(404);
-    const [row] = await t.db.query(`SELECT 1 FROM "Quotations" WHERE "Id"=$1`, [copy.id]);
-    expect(row).toBeTruthy();
+    expect(await t.db.query(`SELECT 1 FROM "Quotations" WHERE "Id"=$1`, [copy.id])).toEqual([]);
+    expect(await t.db.query(`SELECT 1 FROM "QuotationItem" WHERE "QuotationId"=$1`, [copy.id])).toEqual([]); // lines cascade
+    expect((await s.json("DELETE", `/api/v1/quotations/${copy.id}`)).status).toBe(404); // already gone
+    // a SENT quotation can be deleted too (the UI asks for confirmation); its delivery record goes with it
+    await s.json("POST", `/api/v1/quotations/${q.id}/send`, { recipient: "x@client.test", subject: "s", message: "m", includeExcel: false, idempotencyKey: "del-1" });
+    expect((await t.db.query(`SELECT 1 FROM "EmailDeliveries" WHERE "QuotationId"=$1`, [q.id])).length).toBe(1);
+    expect((await s.json("DELETE", `/api/v1/quotations/${q.id}`)).status).toBe(204);
+    expect(await t.db.query(`SELECT 1 FROM "EmailDeliveries" WHERE "QuotationId"=$1`, [q.id])).toEqual([]);
+  });
+
+  it("only edits drafts", async () => {
+    const { s, client } = await seeded();
+    const q = (await s.json("POST", "/api/v1/quotations", quotationBody(client.id))).body;
     await s.json("POST", `/api/v1/quotations/${q.id}/generate/pdf`);
-    expect((await s.json("DELETE", `/api/v1/quotations/${q.id}`)).status).toBe(409); // generated -> cannot delete
     expect((await s.json("POST", `/api/v1/quotations/${q.id}/status`, { status: "Cancelled" })).status).toBe(200);
     expect((await s.json("PUT", `/api/v1/quotations/${q.id}`, quotationBody(client.id))).status).toBe(409); // not a draft any more
   });
@@ -537,7 +546,10 @@ describe("end-to-end workflow from the product brief", () => {
     expect(new TextDecoder().decode(new Uint8Array(await xlsx.arrayBuffer()).slice(0, 2))).toBe("PK");
 
     const before = t.email.sent.length;
-    const sent = (await s.json("POST", `/api/v1/quotations/${created.id}/send`, { recipient: "priya@acme.test", subject: "Quote", message: "Hi", includeExcel: true, idempotencyKey: "e2e-1" })).body;
+    const attempt = { recipient: "priya@acme.test", subject: "Quote", message: "Hi", includeExcel: true, idempotencyKey: "e2e-1" };
+    expect((await s.json("POST", `/api/v1/quotations/${created.id}/send`, attempt)).body.error.code).toBe("EMAIL_NOT_VERIFIED"); // bots cannot relay mail
+    await t.db.query(`UPDATE "Users" SET "EmailVerified"=true WHERE "Email"=$1`, [email]);
+    const sent = (await s.json("POST", `/api/v1/quotations/${created.id}/send`, attempt)).body;
     expect(sent.status).toBe("sent");
     expect(t.email.sent.length).toBe(before + 1);
     expect(t.email.sent[before].attachments).toHaveLength(2);
@@ -555,5 +567,72 @@ describe("trailing slashes", () => {
     expect((await s.json("GET", "/api/v1/quotations/?page=1")).status).toBe(200);
     expect((await s.json("GET", "/api/v1/deliverables/")).status).toBe(200);
     expect((await new t.Session().json("GET", "/api/v1/clients/")).status).toBe(401); // still protected
+  });
+});
+
+describe("permanent deletion keeps the database clean", () => {
+  it("asks before deleting a client that has quotations, then removes everything with ?cascade=1", async () => {
+    const { s, client } = await seeded();
+    const q1 = (await s.json("POST", "/api/v1/quotations", quotationBody(client.id))).body;
+    await s.json("POST", "/api/v1/quotations", quotationBody(client.id));
+    await s.json("POST", `/api/v1/quotations/${q1.id}/send`, { recipient: "x@client.test", subject: "s", message: "m", includeExcel: false, idempotencyKey: "cas-1" });
+    const blocked = await s.json("DELETE", `/api/v1/clients/${client.id}`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toMatchObject({ code: "CLIENT_HAS_QUOTATIONS", details: { quotations: 2 } });
+    expect((await s.json("GET", `/api/v1/clients/${client.id}`)).status).toBe(200); // nothing happened
+    expect((await s.json("DELETE", `/api/v1/clients/${client.id}?cascade=1`)).status).toBe(204);
+    expect(await t.db.query(`SELECT 1 FROM "Quotations" WHERE "ClientId"=$1`, [client.id])).toEqual([]);
+    expect(await t.db.query(`SELECT 1 FROM "EmailDeliveries" WHERE "QuotationId"=$1`, [q1.id])).toEqual([]);
+    expect((await s.json("GET", "/api/v1/quotations")).body.total).toBe(0);
+  });
+
+  it("protects services used in packages unless forced, and deletes packages outright", async () => {
+    const { s } = await t.register();
+    const reel = (await s.json("POST", "/api/v1/deliverables", { platform: "Instagram", name: "Reel", defaultRate: 100, currency: "INR" })).body;
+    const story = (await s.json("POST", "/api/v1/deliverables", { platform: "Instagram", name: "Story", defaultRate: 50, currency: "INR" })).body;
+    const pack = (await s.json("POST", "/api/v1/packages", { name: "P", items: [{ deliverableId: reel.id, quantity: 1 }, { deliverableId: story.id, quantity: 1 }] })).body;
+    const blocked = await s.json("DELETE", `/api/v1/deliverables/${reel.id}`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error).toMatchObject({ code: "SERVICE_IN_USE", details: { packages: 1 } });
+    expect((await s.json("DELETE", `/api/v1/deliverables/${reel.id}?force=1`)).status).toBe(204);
+    const after = (await s.json("GET", `/api/v1/packages/${pack.id}`)).body;
+    expect(after.items.map((i: any) => i.name)).toEqual(["Story"]); // removed from the package, package kept
+    expect(await t.db.query(`SELECT 1 FROM "Deliverables" WHERE "Id"=$1`, [reel.id])).toEqual([]);
+    expect((await s.json("DELETE", `/api/v1/packages/${pack.id}`)).status).toBe(204);
+    expect(await t.db.query(`SELECT 1 FROM "Packages" WHERE "Id"=$1`, [pack.id])).toEqual([]);
+    expect(await t.db.query(`SELECT 1 FROM "PackageItem" WHERE "ServicePackageId"=$1`, [pack.id])).toEqual([]);
+    expect((await s.json("DELETE", `/api/v1/deliverables/${story.id}`)).status).toBe(204); // unused now: no force needed
+  });
+
+  it("bulk-deletes only the caller's own quotations", async () => {
+    const a = await seeded("Alice"), b = await seeded("Bob");
+    const mine = await Promise.all([1, 2, 3].map(() => a.s.json("POST", "/api/v1/quotations", quotationBody(a.client.id))));
+    const theirs = (await b.s.json("POST", "/api/v1/quotations", quotationBody(b.client.id))).body;
+    const ids = [...mine.map(m => m.body.id), theirs.id]; // includes another tenant's id
+    const result = await a.s.json("POST", "/api/v1/quotations/bulk-delete", { ids });
+    expect(result.body).toEqual({ deleted: 3 });
+    expect((await b.s.json("GET", `/api/v1/quotations/${theirs.id}`)).status).toBe(200); // untouched
+    expect((await a.s.json("POST", "/api/v1/quotations/bulk-delete", { ids: [] })).status).toBe(400);
+    expect((await a.s.json("POST", "/api/v1/quotations/bulk-delete", { ids: ["nope"] })).status).toBe(400);
+    expect((await a.s.json("POST", "/api/v1/quotations/bulk-delete", { ids: Array.from({ length: 101 }, () => crypto.randomUUID()) })).status).toBe(400);
+    expect((await new t.Session().json("POST", "/api/v1/quotations/bulk-delete", { ids })).status).toBe(401);
+  });
+
+  it("reports archived leftovers from older versions and purges them for good", async () => {
+    const { s } = await t.register();
+    const keep = (await s.json("POST", "/api/v1/clients", { name: "Keep" })).body;
+    const old = (await s.json("POST", "/api/v1/clients", { name: "Old archived" })).body;
+    await s.json("POST", "/api/v1/quotations", quotationBody(keep.id));
+    await s.json("POST", "/api/v1/quotations", quotationBody(old.id));
+    // simulate data archived by the previous soft-delete behaviour
+    await t.db.query(`UPDATE "Clients" SET "DeletedAt"=now() WHERE "Id"=$1`, [old.id]);
+    const before = (await s.json("GET", "/api/v1/account/storage")).body;
+    expect(before).toMatchObject({ clients: 1, quotations: 1, archivedClients: 1, archivedQuotations: 1 });
+    expect(before.archivedTotal).toBeGreaterThanOrEqual(2);
+    expect((await s.json("POST", "/api/v1/account/purge-archived")).status).toBe(200);
+    expect(await t.db.query(`SELECT 1 FROM "Clients" WHERE "Id"=$1`, [old.id])).toEqual([]);
+    expect(await t.db.query(`SELECT 1 FROM "Quotations" WHERE "ClientId"=$1`, [old.id])).toEqual([]);
+    expect((await s.json("GET", `/api/v1/clients/${keep.id}`)).status).toBe(200);
+    expect((await s.json("GET", "/api/v1/account/storage")).body.archivedTotal).toBe(0);
   });
 });

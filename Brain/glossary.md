@@ -90,3 +90,17 @@ Read this once, then use it as a dictionary. Terms are grouped by topic. The �
 | **Environment variable** | A named setting supplied outside the code. |
 | **Dependabot** | GitHub bot that opens pull requests to update dependencies. |
 | **Free tier** | The no-cost plan of a cloud service, with limits. |
+
+## Added 2026-12-01
+| Term | Meaning |
+|---|---|
+| **Hard delete** | Really removing rows (vs soft delete = hiding them). |
+| **Cascade** | Deleting a parent also deletes its children (client → quotations). |
+| **Toast** | A small temporary message that confirms or reports an action. |
+| **Quota** | A per-account limit on how many items one user may store. |
+| **Invite code** | A secret code needed to register when sign-up is invite-only. |
+| **Disposable email** | A throw-away address from a temporary-mailbox service. |
+| **Cron trigger** | A schedule that runs code automatically (daily clean-up). |
+| **CNAME** | A DNS record pointing one name to another (custom domain → Render). |
+| **First-party cookie** | A cookie set by the same site the user is visiting (the `/api` rewrite keeps it so). |
+| **PO number** | The client's purchase-order/reference, shown on the PDF. |

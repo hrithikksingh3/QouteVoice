@@ -33,3 +33,17 @@
 3. **Isolate the layer:** is it the browser (network tab), the rewrite (call the Worker URL directly), the Worker (log), or the DB (`/health/ready`)?
 4. **Write a failing test** that reproduces it.
 5. **Fix**, see the test pass, run the whole suite.
+
+## Added 2026-12-01
+| Symptom | Cause | Fix |
+|---|---|---|
+| Excel says "We found a problem with some content" | (fixed) print-area name had an unescaped `&` | redeploy; `test/xlsx.test.ts` guards it |
+| "Registration is currently closed / user limit" | signup mode or `MAX_USERS` | Admin → Sign-up control |
+| "That invitation code is not valid" | used up, expired, mistyped | create a new code in Admin |
+| "Please verify your email before sending" | `EMAIL_NOT_VERIFIED` | Settings → Account & security → resend link |
+| "You have reached the limit of N …" | per-account quota | delete unused items or raise `QUOTA_*` |
+| Deleting a client asks twice | it has quotations; the second dialog confirms deleting them too | expected |
+| No **Admin** link | `ADMIN_EMAILS` unset, or email not verified | set the secret, verify email, sign in again |
+| Custom domain: login does not persist | origin missing / old cookies | check `ALLOWED_ORIGINS`, redeploy Worker, clear cookies |
+| Preview PDF opens a blank tab | pop-up blocker | allow pop-ups for the site |
+| No toast appeared | message is intentionally silent (autosave, live pricing) | see `lib/notify.ts` rules |

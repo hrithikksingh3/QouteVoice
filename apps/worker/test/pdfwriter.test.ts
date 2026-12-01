@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { zlibSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
 import { PdfBuilder, jpegImage, pngImage, textWidth } from "../src/documents/pdfwriter";
-import { buildPdf } from "../src/documents/pdf";
+import { buildPdf, formatMoney } from "../src/documents/pdf";
 import { calculate } from "../src/money";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -93,5 +93,86 @@ describe("PDF layout: terms on their own page", () => {
     expect(first).toContain("Thanks for your trust");
     expect(second).toContain("Payment details");
     expect(second).toContain("Bank: HDFC 1234");
+  });
+});
+
+describe("PDF design options", () => {
+  const baseQuote = { number: "Q-9", campaignName: "Camp", issueDate: "2026-06-01", expiryDate: "2026-07-01", currency: "USD", taxRate: 0, status: "Draft", reference: "PO-5",
+    items: [{ platform: "Instagram", name: "Reel", quantity: 2, unitRate: 1500, description: "short" }], packages: [], client: { name: "Cl", company: "Acme" } };
+  const totals = calculate(baseQuote.items, [], 0, 0, 0);
+  const render = async (profile: Record<string, unknown> = {}, quote: Record<string, unknown> = {}) => {
+    const bytes = await buildPdf({ quote: { ...baseQuote, ...quote }, profile: { name: "P", brandColor: "#112233", ...profile }, totals });
+    const text = new TextDecoder("latin1").decode(bytes);
+    return { bytes, text, pages: (await PDFDocument.load(bytes)).getPageCount() };
+  };
+
+  it("uses the chosen title everywhere, and A4 or US Letter paper", async () => {
+    const a4 = await render();
+    expect(a4.text).toContain("MediaBox [0 0 595.28 841.89]");
+    expect(a4.text).toContain("(Quotation)");
+    const custom = await render({ pdfTitle: "Proposal", pdfPaper: "Letter" });
+    expect(custom.text).toContain("MediaBox [0 0 612 792]");
+    expect(custom.text).toContain("(Proposal)");
+    expect(custom.text).toContain("Proposal #");
+    expect(custom.text).not.toContain("(Quotation)");
+  });
+
+  it("formats dates and money as chosen, and prints the reference", async () => {
+    expect((await render()).text).toContain("01 JUN 2026");
+    expect((await render({ pdfDateFormat: "mdy" })).text).toContain("Jun 1, 2026");
+    expect((await render({ pdfDateFormat: "iso" })).text).toContain("2026-06-01");
+    expect((await render()).text).toContain("USD 3,000.00");
+    expect((await render({ pdfCurrencyStyle: "symbol" })).text).toContain("$3,000.00");
+    expect((await render({ pdfCurrencyStyle: "symbol" }, { currency: "INR" })).text).toContain("Rs 3,000.00");
+    expect((await render({ pdfCurrencyStyle: "symbol" }, { currency: "ZZZ" })).text).toContain("ZZZ 3,000.00"); // unknown symbol falls back to the code
+    expect((await render()).text).toContain("PO-5");
+    expect(formatMoney(-5, "GBP", "symbol")).toBe("-£5.00");
+  });
+
+  it("can hide line numbers and platform tags", async () => {
+    const full = await render();
+    expect(full.text).toContain("(INSTAGRAM)");
+    expect(full.text).toMatch(/\(#\) Tj/);
+    const bare = await render({ pdfShowLineNumbers: false, pdfShowPlatformTags: false });
+    expect(bare.text).not.toContain("(INSTAGRAM)");
+    expect(bare.text).not.toMatch(/\(#\) Tj/);
+  });
+
+  it("offers three genuinely different templates that all stay valid PDFs", async () => {
+    const outputs = await Promise.all((["classic", "modern", "minimal"] as const).map(pdfTemplate => render({ pdfTemplate })));
+    expect(new Set(outputs.map(o => o.text)).size).toBe(3);
+    for (const o of outputs) { expect(o.pages).toBeGreaterThanOrEqual(1); expect(o.text).toContain("Sub total"); expect(o.text).toContain("Camp"); }
+    expect((await render({ pdfTemplate: "bogus" })).text).toBe((await render()).text); // unknown values fall back to classic
+  });
+
+  it("mirrors the header when the logo is on the left, and honours the logo size", async () => {
+    const logo = { bytes: png(300, 100, 2), contentType: "image/png" };
+    const logoPdf = (profile: Record<string, unknown>) => buildPdf({ quote: baseQuote, profile: { name: "P", brandColor: "#112233", ...profile }, totals, creatorLogo: logo }).then(b => new TextDecoder("latin1").decode(b));
+    const [right, left, large, small] = await Promise.all([logoPdf({}), logoPdf({ pdfLogoPosition: "left" }), logoPdf({ pdfLogoSize: "large" }), logoPdf({ pdfLogoSize: "small" })]);
+    expect(new Set([right, left, large, small]).size).toBe(4);
+    expect(/q ([\d.]+) 0 0 [\d.]+ 36 /.test(left)).toBe(true); // image placed at the left margin
+  });
+
+  it("compact density fits more rows on a page", async () => {
+    const many = { items: Array.from({ length: 80 }, (_, i) => ({ platform: "X", name: `Item ${i}`, quantity: 1, unitRate: 10, description: "d" })) };
+    const t = calculate(many.items, [], 0, 0, 0);
+    const pages = async (pdfDensity: string) => (await PDFDocument.load(await buildPdf({ quote: { ...baseQuote, ...many }, profile: { name: "P", pdfDensity }, totals: t }))).getPageCount();
+    expect(await pages("compact")).toBeLessThan(await pages("comfortable"));
+  });
+
+  it("stamps CANCELLED / EXPIRED across every page unless switched off", async () => {
+    expect((await render({}, { status: "Cancelled" })).text).toContain("(CANCELLED)");
+    expect((await render({}, { status: "Expired" })).text).toContain("(EXPIRED)");
+    expect((await render({}, { status: "Sent" })).text).not.toMatch(/\((CANCELLED|EXPIRED)\)/);
+    expect((await render({ pdfWatermarkStatus: false }, { status: "Cancelled" })).text).not.toContain("(CANCELLED)");
+    const long = await render({}, { status: "Cancelled", items: Array.from({ length: 40 }, (_, i) => ({ platform: "X", name: `Item ${i}`, quantity: 1, unitRate: 10 })) });
+    expect(long.pages).toBeGreaterThan(1);
+    expect((long.text.match(/\(CANCELLED\)/g) ?? []).length).toBe(long.pages);
+  });
+
+  it("never lets hostile option values reach the document", async () => {
+    const r = await render({ pdfTitle: "Evil ) Tj /Pwn", pdfDateFormat: "../../x", pdfPaper: "Folio" });
+    expect(r.text).not.toContain("/Pwn Tj");
+    expect(r.text).toContain("MediaBox [0 0 595.28 841.89]");
   });
 });
