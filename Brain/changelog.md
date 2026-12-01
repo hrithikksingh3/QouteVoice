@@ -50,3 +50,7 @@ API ported from ASP.NET Core to a Cloudflare Worker (Hono, Neon, KV, Resend); fr
 ## 2026-12-01 (later) — Branded e-mails
 - New `apps/worker/src/emailTemplate.ts`: table-based HTML e-mails with inline styles (works in Gmail/Outlook/Apple Mail), a plain-text twin, a hidden preheader, a button plus a copy-paste link fallback. Every dynamic value is HTML-escaped, colours must match `#RRGGBB`, and only `https://` (or localhost) links become hrefs.
 - Verify-email and reset-password mails now use the QuoteVoice look; quotation mails go out in the sender's business name and brand colour with a summary card (number, valid until, total). Tests: `test/emailTemplate.test.ts`.
+
+## 2026-12-01 (later) — App icon and installable app (PWA)
+- `Quotevoice.png` (repo root, the original artwork) was cut into `apps/web/public/`: `favicon.ico`, `apple-touch-icon.png`, `icons/icon-192|512.png` and `icons/maskable-192|512.png` (logo on a solid purple field so Android's circular/squircle masks never crop it).
+- `public/manifest.webmanifest` (name, `start_url` `/dashboard/`, standalone display, theme colour, shortcuts) plus `metadata`/`viewport` in `app/layout.tsx` make browsers offer "Install app" with the logo. The sidebar/auth logo (`components/Brand.tsx`) now uses the same image.
