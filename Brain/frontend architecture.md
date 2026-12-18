@@ -8,6 +8,7 @@ A **Next.js 15 / React 19 / TypeScript** app that is built into **plain static f
 ## 2. Pages (each folder = a URL)
 | URL | File | Purpose |
 |---|---|---|
+| `/` , `/privacy`, `/terms` | `app/page.tsx`, `app/privacy`, `app/terms` (+ `components/public/PublicChrome.tsx`, `app/landing.css`) | public marketing and legal pages, scoped under `.lp` so they never touch the app UI |
 | `/login`, `/register` | `app/login`, `app/register` → `components/AuthForm.tsx` | sign in / create account (key derivation, breach check, strength meter, optional Turnstile) |
 | `/forgot-password`, `/reset-password`, `/verify-email` | → `components/RecoveryForm.tsx` | account recovery; token comes from the URL **fragment** |
 | `/dashboard` | `app/dashboard/page.tsx` | KPIs, win rate, 6-month chart, recent items |

@@ -107,3 +107,8 @@ The API already accepts the domain (`ALLOWED_ORIGINS` in `wrangler.toml` include
 5. The other spelling (`qoutevoice…`) works the same if you choose it.
 
 Secret to set once for the new admin console: `echo you@example.com | npx wrangler secret put ADMIN_EMAILS`. Migration `0004` applies automatically on the first request.
+
+### Part F addendum — both `codersvoice.me` and `codersvoice.in`
+- **CORS/CSRF:** `ALLOWED_ORIGINS` in `apps/worker/wrangler.toml` lists `quotevoice.` and `qoutevoice.` on both `.me` and `.in` (plus the Render URL). Redeploy the Worker once (`npm run deploy` in `apps/worker`); a test (`test/origins.test.ts`) guards the list. E-mailed links use whichever allowed origin the user is on.
+- **Render:** add each domain under Settings → Custom Domains and create the DNS records Render shows (CNAME to the `onrender.com` host). The `/api/*` rewrite works on every domain, so cookies stay first-party.
+- **SEO files:** `apps/web/public/robots.txt` (only `/`, `/login/`, `/register/` indexable; private pages disallowed) and `sitemap.xml` use `https://quotevoice.codersvoice.me` as the preferred address. To prefer `.in` instead, edit those two files and set `NEXT_PUBLIC_SITE_URL` at build time.

@@ -27,7 +27,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [account, setAccount] = useState<Account>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false), [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false), [more, setMore] = useState(false), [menu, setMenu] = useState(false);
   const sheet = useRef<HTMLDivElement>(null);
   const load = useCallback(async () => {
     setError("");
@@ -45,7 +45,14 @@ export function Shell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("quotevoice:session-ended", ended);
   }, [load, router]);
 
-  useEffect(() => { setMore(false); }, [path]);
+  useEffect(() => { setMore(false); setMenu(false); }, [path]);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".user-menu")) setMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [menu]);
   useEffect(() => {
     if (!more) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMore(false); };
@@ -72,7 +79,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const moreActive = moreLinks.some(([href]) => isActive(href));
 
   return <div className="shell">
-    <header className="m-top"><Brand /><button className="m-avatar" aria-label="Open menu" onClick={() => setMore(true)}>{account.displayName.slice(0, 1).toUpperCase()}</button></header>
+    <header className="m-top"><Brand href="/dashboard/" /><button className="m-avatar" aria-label="Open menu" onClick={() => setMore(true)}>{account.displayName.slice(0, 1).toUpperCase()}</button></header>
     <nav className="m-tabs" aria-label="Main navigation (mobile)">
       {tabs.slice(0, 2).map(([href, label]) => <Link key={href} href={href} className={isActive(href) ? "on" : ""} aria-current={isActive(href) ? "page" : undefined}>{ICONS[href]}<span>{label}</span></Link>)}
       <Link href="/quotations/new" className="m-fab" aria-label="Create quotation"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></Link>
@@ -87,7 +94,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <p className="m-credit">Developed by {DEVELOPER.linkedin ? <a href={DEVELOPER.linkedin} target="_blank" rel="noopener noreferrer">{DEVELOPER.name}</a> : <b>{DEVELOPER.name}</b>}</p>
     </div></div>}
     <aside className="sidebar">
-      <Brand />
+      <Brand href="/dashboard/" />
       <p className="nav-label">YOUR WORKSPACE</p>
       <nav className="nav" aria-label="Main navigation">{[...links, ...(account.isAdmin ? [["/admin", "Admin", "★"] as const] : [])].map(([href, label, icon]) => {
         const active = path === href || (href === "/quotations" && path.startsWith("/quotations"));
@@ -95,13 +102,24 @@ export function Shell({ children }: { children: React.ReactNode }) {
       })}</nav>
       <Link className="sidebar-create" href="/quotations/new"><span aria-hidden="true">＋</span> Create quotation</Link>
       <div className="sidebar-note"><span aria-hidden="true">✦</span><b>Make a great impression.</b><p>Your next collaboration starts with a clear proposal.</p></div>
-      <div className="sidebar-footer"><div className="account-summary"><span className="avatar">{account.displayName.slice(0, 1).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{account.email}</small></div></div>
+      <div className="sidebar-footer"><Link className="account-summary account-link" href="/settings/?tab=profile" title="Your profile and settings"><span className="avatar">{account.displayName.slice(0, 1).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{account.email}</small></div></Link>
         <button disabled={busy} onClick={signOut}>{busy ? "Signing out…" : "Sign out"} <span aria-hidden="true">↗</span></button>
       </div>
     </aside>
-    <div className="workspace-body"><div className="workspace-bar"><span>Workspace <span className="breadcrumb-separator">/</span> {links.find(([href]) => href === path)?.[1] || "Quotation"}</span><span className="credit">Developed by {DEVELOPER.linkedin
+    <div className="workspace-body"><div className="workspace-bar"><span>Workspace <span className="breadcrumb-separator">/</span> {[...links, ["/admin", "Admin", ""] as const].find(([href]) => isActive(href))?.[1] || "Quotation"}</span>
+      <span className="bar-right"><span className="credit">Developed by {DEVELOPER.linkedin
           ? <a href={DEVELOPER.linkedin} target="_blank" rel="noopener noreferrer" title={"Connect with " + DEVELOPER.name + " on LinkedIn"} aria-label={"Developed by " + DEVELOPER.name + " (opens LinkedIn in a new tab)"}>{DEVELOPER.name}</a>
-          : <b>{DEVELOPER.name}</b>}</span></div>
+          : <b>{DEVELOPER.name}</b>}</span>
+        <span className="user-menu"><button type="button" className="user-menu-button" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(m => !m)}>
+          <span className="avatar">{account.displayName.slice(0, 1).toUpperCase()}</span><span className="user-menu-name">{account.displayName}</span><span aria-hidden="true" className="chev">▾</span></button>
+          {menu && <div className="user-menu-pop" role="menu">
+            <div className="user-menu-head"><strong>{account.displayName}</strong><small>{account.email}</small></div>
+            <Link role="menuitem" href="/settings/?tab=profile">Business profile</Link>
+            <Link role="menuitem" href="/settings/?tab=documents">PDF &amp; documents</Link>
+            <Link role="menuitem" href="/settings/?tab=security">Account &amp; security</Link>
+            {account.isAdmin && <Link role="menuitem" href="/admin">Admin console</Link>}
+            <button role="menuitem" type="button" disabled={busy} onClick={signOut}>{busy ? "Signing out…" : "Sign out"}</button>
+          </div>}</span></span></div>
       <main className="main">{error && <div className="error-notice" role="alert">{error}</div>}{children}</main>
     </div>
   </div>;

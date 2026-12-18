@@ -13,8 +13,8 @@ REFRESH_TOKEN_DAYS = "14"
 AUTH_SECURE_COOKIES = "true"
 AUTH_SAME_SITE = "Strict"
 # Browser origins allowed to call this API (no trailing slash, comma-separated). The custom domain is listed in
-# advance (both spellings) so switching the Render site to it later needs no Worker redeploy.
-ALLOWED_ORIGINS = "https://quotevoice.onrender.com,https://quotevoice.codersvoice.me,https://qoutevoice.codersvoice.me"
+# advance (.me and .in, both spellings) so switching the Render site to it later needs no Worker redeploy.
+ALLOWED_ORIGINS = "https://quotevoice.onrender.com,https://quotevoice.codersvoice.me,https://quotevoice.codersvoice.in,https://qoutevoice.codersvoice.me,https://qoutevoice.codersvoice.in"
 WEB_ORIGIN = "https://quotevoice.onrender.com"
 
 # Sign-up policy (can also be changed live from the Admin page): open | invite | closed, and a user cap (0 = none).

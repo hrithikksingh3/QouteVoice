@@ -1,0 +1,196 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>QuoteVoice promo (recorder)</title>
+<style>html,body{margin:0;background:#111;color:#fff;font-family:system-ui}canvas{width:960px;height:540px;display:block}</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+/* QuoteVoice marketing video. Draws real product screenshots onto a canvas and records it with MediaRecorder.
+   Open this page from any static server that also serves ../screenshots, then call window.startRecording(). */
+const W = 1920, H = 1080, FPS = 30;
+const cv = document.getElementById("c"), g = cv.getContext("2d");
+const SRC = "../screenshots/";
+const names = ["dashboard","builder","quotations","quotation-view","pdf-classic","pdf-modern","pdf-minimal","m-dashboard","m-quotations","m-clients","settings-pdf","admin","settings-security","login"];
+const IMG = {};
+const loadAll = () => Promise.all([...names.map(n => new Promise((res, rej) => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { IMG[n] = i; res(); }; i.onerror = () => rej(new Error("missing " + n)); i.src = SRC + n + ".png"; })),
+  new Promise(res => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => { IMG.logo = i; res(); }; i.onerror = res; i.src = SRC + "../../apps/web/public/icons/icon-512.png"; })]);
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const lerp = (a, b, t) => a + (b - a) * t;
+const FONT = '"Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif';
+
+function rr(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+
+function bg(t) {
+  const a = (Math.sin(t / 6) + 1) / 2;
+  const gr = g.createLinearGradient(0, 0, W, H);
+  gr.addColorStop(0, "#1d1b33"); gr.addColorStop(.55, `rgb(${lerp(48, 70, a) | 0},${lerp(28, 36, a) | 0},${lerp(120, 170, a) | 0})`); gr.addColorStop(1, "#6654d9");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  const rg = g.createRadialGradient(W * .85, H * .1, 0, W * .85, H * .1, 700);
+  rg.addColorStop(0, "rgba(160,140,255,.35)"); rg.addColorStop(1, "rgba(160,140,255,0)");
+  g.fillStyle = rg; g.fillRect(0, 0, W, H);
+}
+
+/* Browser window with a screenshot inside, slowly zooming (Ken Burns). */
+function browser(img, cx, cy, w, p, opts = {}) {
+  const ratio = img.height / img.width, bar = 44, h = w * ratio + bar;
+  const x = cx - w / 2, y = cy - h / 2;
+  g.save();
+  g.shadowColor = "rgba(10,5,40,.55)"; g.shadowBlur = 60; g.shadowOffsetY = 30;
+  rr(x, y, w, h, 18); g.fillStyle = "#fff"; g.fill();
+  g.restore();
+  g.save(); rr(x, y, w, h, 18); g.clip();
+  g.fillStyle = "#ecebf5"; g.fillRect(x, y, w, bar);
+  ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(x + 26 + i * 24, y + bar / 2, 7, 0, 7); g.fill(); });
+  g.fillStyle = "#fff"; rr(x + 120, y + 8, w - 240, bar - 16, 14); g.fill();
+  g.fillStyle = "#8a88a6"; g.font = `500 17px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(opts.url || "quotevoice.codersvoice.me", x + w / 2, y + bar / 2 + 1);
+  g.beginPath(); g.rect(x, y + bar, w, h - bar); g.clip();
+  const z = lerp(1, opts.zoom || 1.08, p), fx = opts.fx ?? .5, fy = opts.fy ?? .35;
+  const iw = w * z, ih = w * ratio * z;
+  g.drawImage(img, x - (iw - w) * fx, y + bar - (ih - (h - bar)) * fy, iw, ih);
+  g.restore();
+}
+
+function phone(img, cx, cy, hgt, p, delay = 0) {
+  const k = easeOut(clamp(p * 1.6 - delay));
+  const ratio = img.width / img.height, w = hgt * ratio, x = cx - w / 2, y = cy - hgt / 2 + (1 - k) * 90;
+  g.save(); g.globalAlpha = k;
+  g.shadowColor = "rgba(10,5,40,.6)"; g.shadowBlur = 50; g.shadowOffsetY = 26;
+  rr(x - 12, y - 12, w + 24, hgt + 24, 54); g.fillStyle = "#14122a"; g.fill();
+  g.shadowColor = "transparent";
+  g.save(); rr(x, y, w, hgt, 42); g.clip(); g.drawImage(img, x, y, w, hgt); g.restore();
+  g.restore();
+}
+
+function docPage(img, cx, cy, hgt, p, delay = 0, tilt = 0) {
+  const k = easeOut(clamp(p * 1.7 - delay));
+  const ratio = img.width / img.height, w = hgt * ratio, x = -w / 2, y = -hgt / 2;
+  g.save(); g.translate(cx, cy + (1 - k) * 80); g.rotate(tilt * (Math.PI / 180)); g.globalAlpha = k;
+  g.shadowColor = "rgba(10,5,40,.55)"; g.shadowBlur = 44; g.shadowOffsetY = 24;
+  g.fillStyle = "#fff"; rr(x, y, w, hgt, 10); g.fill(); g.shadowColor = "transparent";
+  g.save(); rr(x, y, w, hgt, 10); g.clip(); g.drawImage(img, x, y, w, hgt); g.restore();
+  g.restore();
+}
+
+function caption(kicker, title, sub, p, side = "left") {
+  const a = easeOut(clamp(p * 4)), out = 1 - clamp((p - .9) * 10);
+  g.save(); g.globalAlpha = a * out;
+  const x = side === "left" ? 100 : W - 100, y = 150 + (1 - a) * 30;
+  g.textAlign = side; g.textBaseline = "alphabetic";
+  g.fillStyle = "#c9bfff"; g.font = `800 24px ${FONT}`;
+  g.fillText(kicker.toUpperCase().split("").join(String.fromCharCode(8202)), x, y);
+  g.fillStyle = "#fff"; g.font = `800 58px ${FONT}`;
+  title.split("\n").forEach((ln, i) => g.fillText(ln, x, y + 78 + i * 66));
+  if (sub) { g.fillStyle = "rgba(255,255,255,.78)"; g.font = `400 26px ${FONT}`; g.fillText(sub, x, y + 78 + title.split("\n").length * 66 + 14); }
+  g.restore();
+}
+
+function logoMark(cx, cy, size) { if (IMG.logo) { g.save(); rr(cx - size / 2, cy - size / 2, size, size, size * .22); g.clip(); g.drawImage(IMG.logo, cx - size / 2, cy - size / 2, size, size); g.restore(); } }
+
+const SCENES = [
+  { d: 3.6, draw(p, t) {
+      const k = easeOut(clamp(p * 2.2)), o = 1 - clamp((p - .88) * 8);
+      g.save(); g.globalAlpha = o;
+      g.translate(W / 2, H / 2 - 40); g.scale(lerp(.8, 1, k), lerp(.8, 1, k)); g.globalAlpha = o * k;
+      logoMark(0, -90, 190);
+      g.textAlign = "center"; g.fillStyle = "#fff"; g.font = `800 120px ${FONT}`; g.fillText("quotevoice", 0, 130);
+      g.font = `400 38px ${FONT}`; g.fillStyle = "rgba(255,255,255,.82)"; g.fillText("Professional quotations for creators and freelancers", 0, 205);
+      g.restore(); } },
+  { d: 4.6, draw(p) { caption("Overview", "Your whole business,\nat a glance", "Total quoted, won value, win rate and monthly trend.", p, "left");
+      browser(IMG.dashboard, 1340, 640, 1080, ease(p), { zoom: 1.12, fx: .3, fy: .2 }); }, shift: true },
+  { d: 4.6, draw(p) { caption("Builder", "Build a quotation\nin minutes", "Pick a client, add services or packages. Totals are automatic.", p, "left");
+      browser(IMG.builder, 1340, 640, 1080, ease(p), { zoom: 1.1, fx: .5, fy: .3 }); } },
+  { d: 4.4, draw(p) { caption("Tracking", "Know where every\nproposal stands", "Search, filter by status, sort and reopen in a click.", p, "left");
+      browser(IMG.quotations, 1340, 640, 1080, ease(p), { zoom: 1.1, fx: .5, fy: .3 }); } },
+  { d: 5.4, draw(p) { caption("Documents", "PDFs that look\nlike you", "Classic, Modern or Minimal, in your logo and colour.", p, "left");
+      const hh = 640; docPage(IMG["pdf-classic"], 1000, 700, hh, p, 0, -5); docPage(IMG["pdf-minimal"], 1700, 700, hh, p, .25, 5); docPage(IMG["pdf-modern"], 1350, 680, hh * 1.1, p, .12, 0); } },
+  { d: 4.4, draw(p) { caption("Delivery", "Send it straight\nto your client", "PDF and Excel attached, in a branded email.", p, "left");
+      browser(IMG["quotation-view"], 1340, 640, 1080, ease(p), { zoom: 1.12, fx: .8, fy: .45 }); } },
+  { d: 4.6, draw(p) { caption("Everywhere", "Made for phone\nand tablet", "Bottom tab bar, card lists and one-tap actions.", p, "left");
+      phone(IMG["m-dashboard"], 1050, 620, 760, p, 0); phone(IMG["m-quotations"], 1400, 580, 800, p, .12); phone(IMG["m-clients"], 1750, 620, 760, p, .24); } },
+  { d: 4.6, draw(p) { caption("Control", "Your brand,\nyour rules", "Branding, templates, security and an owner console.", p, "left");
+      browser(IMG["settings-pdf"], 1260, 500, 860, ease(p), { zoom: 1.08, fx: .5, fy: .2 }); browser(IMG.admin, 1560, 790, 680, ease(p), { zoom: 1.08, fx: .5, fy: .2 }); } },
+  { d: 5.2, draw(p) {
+      const k = easeOut(clamp(p * 2.4)), o = 1 - clamp((p - .94) * 12);
+      g.save(); g.globalAlpha = k * o; g.translate(W / 2, H / 2 - 30);
+      logoMark(0, -190, 150);
+      g.textAlign = "center"; g.fillStyle = "#fff"; g.font = `800 96px ${FONT}`; g.fillText("Send quotations", 0, -20); g.fillText("that win the work.", 0, 90);
+      g.font = `400 36px ${FONT}`; g.fillStyle = "rgba(255,255,255,.85)"; g.fillText("Free to use. No credit card.", 0, 160);
+      rr(-250, 210, 500, 92, 46); g.fillStyle = "#fff"; g.fill(); g.fillStyle = "#4b21d6"; g.font = `800 34px ${FONT}`; g.fillText("Get started free", 0, 268);
+      g.fillStyle = "rgba(255,255,255,.7)"; g.font = `500 28px ${FONT}`; g.fillText("quotevoice.codersvoice.me", 0, 360);
+      g.restore(); } },
+];
+const FADE = .5;
+const TOTAL = SCENES.reduce((s, c) => s + c.d, 0);
+
+function frame(t) {
+  bg(t);
+  let acc = 0;
+  for (let i = 0; i < SCENES.length; i++) {
+    const s = SCENES[i], local = t - acc;
+    if (local >= -0 && local < s.d) {
+      const p = local / s.d;
+      let a = 1;
+      if (i > 0 && local < FADE) a = local / FADE;
+      if (i < SCENES.length - 1 && local > s.d - FADE) a = (s.d - local) / FADE;
+      g.save(); g.globalAlpha = clamp(a); s.draw(p, t); g.restore();
+      break;
+    }
+    acc += s.d;
+  }
+  // progress bar
+  g.fillStyle = "rgba(255,255,255,.18)"; g.fillRect(0, H - 6, W, 6);
+  g.fillStyle = "#fff"; g.fillRect(0, H - 6, W * clamp(t / TOTAL), 6);
+}
+
+/* Soft ambient music generated in the browser (no external audio files). */
+function makeAudio() {
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const dest = ac.createMediaStreamDestination();
+  const master = ac.createGain(); master.gain.value = 0; master.connect(dest);
+  master.gain.setValueAtTime(0, ac.currentTime); master.gain.linearRampToValueAtTime(.22, ac.currentTime + 2);
+  master.gain.setValueAtTime(.22, ac.currentTime + TOTAL - 3); master.gain.linearRampToValueAtTime(0, ac.currentTime + TOTAL);
+  const chords = [[220, 261.63, 329.63], [174.61, 220, 261.63], [261.63, 329.63, 392], [196, 246.94, 293.66]];
+  const bar = 60 / 84 * 4;
+  for (let b = 0; b * bar < TOTAL; b++) {
+    const ch = chords[b % 4], t0 = ac.currentTime + b * bar;
+    ch.forEach((f, i) => {
+      const o = ac.createOscillator(), gn = ac.createGain();
+      o.type = i === 0 ? "triangle" : "sine"; o.frequency.value = f;
+      gn.gain.setValueAtTime(0, t0); gn.gain.linearRampToValueAtTime(.32, t0 + .6); gn.gain.linearRampToValueAtTime(0, t0 + bar + .5);
+      o.connect(gn); gn.connect(master); o.start(t0); o.stop(t0 + bar + .6);
+    });
+    for (let n = 0; n < 8; n++) {
+      const o = ac.createOscillator(), gn = ac.createGain(), tt = t0 + n * bar / 8, f = ch[n % 3] * 2;
+      o.type = "sine"; o.frequency.value = f;
+      gn.gain.setValueAtTime(0, tt); gn.gain.linearRampToValueAtTime(.12, tt + .02); gn.gain.exponentialRampToValueAtTime(.001, tt + .45);
+      o.connect(gn); gn.connect(master); o.start(tt); o.stop(tt + .5);
+    }
+  }
+  return { ac, stream: dest.stream };
+}
+
+window.startRecording = async (withAudio = true) => {
+  await loadAll();
+  const stream = cv.captureStream(FPS);
+  let audio = null;
+  if (withAudio) { try { audio = makeAudio(); await audio.ac.resume(); audio.stream.getAudioTracks().forEach(tr => stream.addTrack(tr)); } catch (e) { audio = null; } }
+  const mime = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(m => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
+  const chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const done = new Promise(res => rec.onstop = res);
+  const start = performance.now(); let frames = 0;
+  rec.start(500);
+  await new Promise(res => {
+    const tick = () => { const t = (performance.now() - start) / 1000; frame(Math.min(t, TOTAL)); frames++; if (t >= TOTAL + .3) res(); };
+    const id = setInterval(tick, 1000 / FPS);
+    window.__stop = () => clearInterval(id);
+    const wait = setInterval(() => { if ((performance.now() - start) / 1000 >= TOTAL + .3) { clearInterval(wait); clearInterval(id); res(); } }, 100);
+  });
+  rec.stop(); await done; if (audio) audio.ac.close();
+  const blob = new Blob(chunks, { type: mime.split(";")[0] });
+  return { mime, size: blob.size, frames, seconds: TOTAL, audio: !!audio, blob };
+};
+window.previewFrame = async t => { await loadAll(); frame(t); return TOTAL; };
+</script>

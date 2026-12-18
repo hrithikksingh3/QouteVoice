@@ -1,0 +1,20 @@
+# QuoteVoice is a private workspace: only the public entry pages are indexable.
+# The same file is served on quotevoice.codersvoice.me and quotevoice.codersvoice.in.
+User-agent: *
+Allow: /$
+Allow: /login/
+Allow: /register/
+Allow: /privacy/
+Allow: /terms/
+Disallow: /dashboard/
+Disallow: /quotations/
+Disallow: /clients/
+Disallow: /packages/
+Disallow: /settings/
+Disallow: /admin/
+Disallow: /reset-password/
+Disallow: /verify-email/
+Disallow: /forgot-password/
+Disallow: /api/
+
+Sitemap: https://quotevoice.codersvoice.me/sitemap.xml

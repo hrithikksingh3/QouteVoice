@@ -57,3 +57,13 @@ API ported from ASP.NET Core to a Cloudflare Worker (Hono, Neon, KV, Resend); fr
 
 ## 2026-12-01 (later) — Responsive redesign
 - New `apps/web/app/responsive.css` (loaded last). Mobile (<=760px): sticky top bar + app-style bottom tab bar (Home, Quotes, centred "+" button, Clients, More sheet for Packages/Settings/Admin/Sign out); tables become cards using `data-label` on cells; dialogs become bottom sheets; filter chips/tabs scroll sideways; inputs are 16px so iOS never zooms. Tablet (761–1099px): slim icon rail sidebar and two-column forms. Sidebar icons are now SVGs (`ICONS` in `components/Shell.tsx`).
+
+## 2026-12-17 — Both domains ready
+- Added `.in` origins (both spellings) to `ALLOWED_ORIGINS`, `robots.txt`, `sitemap.xml`, Open Graph/Twitter metadata and `NEXT_PUBLIC_SITE_URL`; origin guard test added.
+
+## 2026-12 — Public launch pack
+- Public landing page at `/` (replaces the redirect to the dashboard), plus `/privacy/` and `/terms/`; all static, indexable, in `sitemap.xml` / `robots.txt`. Public-site settings live in `apps/web/lib/site.ts` (`NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_CONTACT_EMAIL`). The privacy and terms text is a plain-language template and should be reviewed for your jurisdiction.
+- Desktop profile access: the sidebar account block links to Business profile settings and the top bar has an account menu (Business profile, PDF & documents, Account & security, Admin, Sign out). The breadcrumb now names the current page. The in-app logo goes to `/dashboard/`.
+- Dashboard "last 6 months" chart groups quotations by **issue date** (was creation date), so back-dated quotations land in the right month.
+- README rewritten as a product page with real screenshots (`docs/screenshots/`) and a 40-second demo video (`docs/promo/quotevoice-promo.mp4`, generated from `docs/promo/promo.html`).
+

@@ -36,7 +36,7 @@ dashboard.get("/", async c => {
     quotedValue += cents;
     if (q.status === "Accepted") acceptedValue += cents;
     if (q.status === "Sent" || q.status === "Viewed") pipelineValue += cents;
-    const bucket = months.get(String(q.createdAt).slice(0, 7));
+    const bucket = months.get(String(q.issueDate).slice(0, 7)); // by issue date, so back-dated quotations land in the month they belong to
     if (bucket) { bucket.total += cents; bucket.count += 1; }
     return { id: q.id, number: q.number, campaignName: q.campaignName, status: q.status, issueDate: q.issueDate, expiryDate: q.expiryDate, currency: q.currency, client: q.client, total };
   });
